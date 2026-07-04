@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>中华文明博物馆 - 3D数字人讲解员 小文</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0f0f1a;--card:rgba(22,33,62,0.92);--accent:#c9a45c;--accent2:#e94560;--gold:#f5c542;--text:#f0ece2;--muted:#7a7886}
+@font-face{font-family:'Noto';src:local('Noto Sans SC'),local('PingFang SC'),local('Microsoft YaHei')}
+body{background:var(--bg);color:var(--text);font-family:'Noto','PingFang SC','Microsoft YaHei',sans-serif;overflow:hidden;height:100vh;width:100vw;user-select:none}
+#canvas-container{position:fixed;top:0;left:0;width:100%;height:100%;z-index:0}
+canvas{display:block}
+#ui{position:fixed;inset:0;z-index:10;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between}
+#top{pointer-events:auto;padding:18px 28px;display:flex;align-items:center;gap:14px;background:linear-gradient(180deg,rgba(0,0,0,0.7) 0%,transparent 100%)}
+#top h1{font-size:18px;font-weight:600;letter-spacing:3px;background:linear-gradient(135deg,#f5c542,#c9a45c,#a07830);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.badge{background:linear-gradient(135deg,var(--accent2),#c0354e);color:#fff;padding:3px 12px;border-radius:12px;font-size:11px;font-weight:600;letter-spacing:1px}
+#subtitle{pointer-events:auto;margin:0 auto 24px;max-width:720px;width:88%;background:rgba(10,10,20,0.8);backdrop-filter:blur(16px);border-radius:16px;padding:16px 24px;font-size:15px;line-height:1.8;text-align:center;min-height:60px;border:1px solid rgba(201,164,92,0.15);transition:all .4s}
+#subtitle .sp{color:var(--accent);font-weight:600;margin-right:8px;font-size:13px;letter-spacing:2px}
+#zones{pointer-events:auto;padding:0 24px 24px;display:flex;gap:10px;align-items:flex-end;justify-content:center;flex-wrap:wrap}
+.zbtn{background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);color:#aaa;padding:9px 20px;border-radius:24px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .25s;letter-spacing:1px;position:relative;overflow:hidden}
+.zbtn::before{content:'';position:absolute;inset:0;background:linear-gradient(135deg,var(--accent),var(--accent2));opacity:0;transition:opacity .25s}
+.zbtn:hover::before,.zbtn.on::before{opacity:1}
+.zbtn:hover,.zbtn.on{color:#fff;border-color:transparent;transform:translateY(-2px);box-shadow:0 6px 20px rgba(201,164,92,0.25)}
+.zbtn span{position:relative;z-index:1}
+#xlist{pointer-events:auto;position:fixed;right:18px;top:50%;transform:translateY(-50%);width:250px;max-height:65vh;overflow-y:auto;background:var(--card);backdrop-filter:blur(14px);border-radius:16px;padding:16px;border:1px solid rgba(201,164,92,0.1);display:none;box-shadow:0 8px 32px rgba(0,0,0,0.4)}
+#xlist.show{display:block}
+#xlist h3{font-size:13px;color:var(--accent);margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.06);letter-spacing:2px}
+.xi{padding:12px;margin-bottom:8px;background:rgba(255,255,255,0.03);border-radius:10px;cursor:pointer;transition:all .2s;border:1px solid transparent}
+.xi:hover{background:rgba(201,164,92,0.1);border-color:rgba(201,164,92,0.2)}
+.xi .n{font-size:14px;font-weight:500;color:var(--text)}
+.xi .e{font-size:11px;color:var(--muted);margin-top:3px}
+#ctrls{pointer-events:auto;position:fixed;left:18px;bottom:90px;display:flex;flex-direction:column;gap:10px}
+.cb{width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,0.08);background:var(--card);backdrop-filter:blur(10px);color:#aaa;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:16px;transition:all .25s}
+.cb:hover{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 16px rgba(201,164,92,0.3)}
+#st{pointer-events:auto;position:fixed;top:62px;right:22px;padding:5px 14px;border-radius:14px;font-size:11px;background:var(--card);border:1px solid rgba(255,255,255,0.06);color:var(--muted);display:flex;align-items:center;gap:7px;letter-spacing:1px}
+#st .d{width:7px;height:7px;border-radius:50%;background:#444;transition:all .3s}
+#st.on .d{background:#4caf50;box-shadow:0 0 8px rgba(76,175,80,0.5);animation:pls 1.2s infinite}
+@keyframes pls{0%,100%{opacity:1}50%{opacity:.35}}
+#ld{position:fixed;inset:0;background:var(--bg);z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .6s}
+#ld.off{opacity:0;pointer-events:none}
+#ld .ring{width:52px;height:52px;border:3px solid rgba(255,255,255,0.06);border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#ld p{margin-top:18px;color:var(--muted);font-size:13px;letter-spacing:1px}
+#ld .bar{width:200px;height:3px;background:rgba(255,255,255,0.06);border-radius:2px;margin-top:14px;overflow:hidden}
+#ld .bar .fill{height:100%;background:var(--accent);border-radius:2px;width:0%;transition:width .3s}
+::-webkit-scrollbar{width:3px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(201,164,92,0.2);border-radius:2px}
+@media(max-width:640px){#xlist{width:200px;right:8px}#zones{gap:6px;padding:0 12px 16px}.zbtn{padding:7px 14px;font-size:12px}#subtitle{font-size:13px;padding:12px 16px}}
+</style>
+</head>
+<body>
+<div id="canvas-container"></div>
+<div id="ui">
+  <div id="top">
+    <h1>中华文明博物馆</h1>
+    <span class="badge">3D 数字人讲解</span>
+  </div>
+  <div id="subtitle"><span class="sp">小文</span>欢迎来到中华文明博物馆</div>
+  <div id="zones"></div>
+</div>
+<div id="ctrls">
+  <button class="cb" id="bPlay" title="播放">▶</button>
+  <button class="cb" id="bStop" title="停止">■</button>
+  <button class="cb" id="bList" title="展品">☰</button>
+</div>
+<div id="st"><span class="d"></span><span id="stT">就绪</span></div>
+<div id="xlist"><h3>当前展区展品</h3><div id="xl"></div></div>
+<div id="ld"><div class="ring"></div><p>正在加载3D数字人模型...</p><div class="bar"><div class="fill" id="ldBar"></div></div></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+/* ======================== 博物馆知识库 ======================== */
+const M = {
+  name:"中华文明博物馆",
+  greeting:"欢迎来到中华文明博物馆！我是您的数字人讲解员小文。我将带您穿越千年，领略华夏文明的璀璨光芒。请选择您感兴趣的展区，我将为您详细讲解。",
+  zones:[
+    {id:"bronze",name:"青铜器馆",intro:"欢迎来到青铜器馆。青铜器是中华文明的重要标志，从祭祀礼器到日常用具，每一件都承载着先人的智慧与信仰。本馆展出后母戊鼎、四羊方尊、曾侯乙编钟等国宝级青铜器。"},
+    {id:"ceramics",name:"陶瓷馆",intro:"欢迎来到陶瓷馆。China，既是中国的英文名，也是瓷器的意思。从新石器时代的彩陶到宋代的五大名窑，再到元明清的青花与粉彩，一部陶瓷史就是半部中华文明史。"},
+    {id:"painting",name:"书画馆",intro:"欢迎来到书画馆。笔墨纸砚，文房四宝，承载着中国文人千年的精神世界。每一幅书画，都是一个时代的缩影。"},
+    {id:"jade",name:"玉器馆",intro:"欢迎来到玉器馆。君子比德于玉，中国人爱玉、崇玉、以玉为美已有八千年历史。从祭祀天地的礼玉到装饰佩戴的美玉，玉文化贯穿了中华文明的始终。"},
+    {id:"silk",name:"丝绸馆",intro:"欢迎来到丝绸馆。丝绸之路，因丝绸而得名。中国是丝绸的故乡，从栽桑养蚕到织造刺绣，每一寸丝绸都凝结着匠人的心血。"}
+  ],
+  ex:[
+    {id:"houmuwu_ding",z:"bronze",name:"后母戊鼎",era:"商代晚期",d:"后母戊鼎是迄今世界上出土最大、最重的青铜礼器，高133厘米，口长110厘米，重达832.84千克。鼎腹长方形，口沿外折，两耳四足。腹内壁铸有后母戊三字铭文，是商王为祭祀其母而制。",s:"它充分显示了商代青铜铸造业的宏大规模和卓越技术，是中华文明灿烂辉煌的象征。",f:"制作这样一件巨鼎，需要二三百人协同操作，从矿石开采到浇铸成型，体现了商代高度组织化的社会生产。"},
+    {id:"siyang_fangzun",z:"bronze",name:"四羊方尊",era:"商代晚期",d:"四羊方尊高58.3厘米，重近34.5千克。尊的四角各塑一羊，羊头与羊身从尊腹伸出，羊角弯曲自然，造型生动逼真。尊的颈部饰有蕉叶纹和夔纹，肩部有四条龙蛇缠绕。",s:"四羊方尊将线雕、浮雕、圆雕于一体，是商代青铜器中工艺最精美的作品之一，体现了古代匠人超凡的艺术想象力和铸造技术。",f:"羊在古代被视为祥瑞之物，羊与祥相通。四羊方尊将实用器皿与动物造型完美结合，是艺术与实用的统一。"},
+    {id:"zenghouyi",z:"bronze",name:"曾侯乙编钟",era:"战国早期",d:"曾侯乙编钟全套共65件，分三层八组悬挂在钟架上。总重量2567千克，最大钟高152.3厘米。每件钟均可敲出两个不同的音，整套编钟音域跨五个半八度。",s:"它是至今世界上发现的最宏大、最精美的青铜乐器，改写了世界音乐史，证明中国在2400年前就已经掌握了十二律的音律体系。",f:"这套编钟出土时仍可演奏，曾经用它演奏过东方红和贝多芬的欢乐颂，古今中外的乐曲皆可完美演绎。"},
+    {id:"qingming",z:"painting",name:"清明上河图",era:"北宋",d:"清明上河图为北宋画家张择端所作，绢本设色，纵24.8厘米，横528.7厘米。画卷以长卷形式描绘了北宋都城汴京清明时节的繁华景象，画中人物达814人，牲畜60余匹，船只29艘。",s:"它是中国十大传世名画之一，被誉为反映北宋城市经济和民间生活的百科全书式画作，是中国美术史上的无价之宝。",f:"画中有人推着独轮车、有人在茶馆品茗、有医生在看病，甚至还有一只驴子在打滚——800多年前的城市生活跃然纸上。"},
+    {id:"qianli",z:"painting",name:"千里江山图",era:"北宋",d:"千里江山图为北宋天才少年王希孟所作，绢本青绿设色，纵51.5厘米，横1191.5厘米。画面以连绵的群山和浩渺的江水为主体，石青、石绿两色层层渲染，使画面呈现宝石般的光泽。",s:"此画是中国青绿山水画的巅峰之作，将千里江山浓缩于一卷，气象万千，绚烂辉煌，是故宫博物院的镇馆之宝。",f:"作者王希孟创作此画时年仅18岁，画成后不久便英年早逝。这幅千古名画是他留给世界唯一的传世之作。"},
+    {id:"lanting",z:"painting",name:"兰亭序",era:"东晋",d:"兰亭序是东晋大书法家王羲之的代表作，被誉为天下第一行书。永和九年三月初三，王羲之与友人雅集于会稽山阴兰亭，乘兴挥毫写下此序。全文28行，324字，字字飞动，笔笔精妙。",s:"兰亭序是中国书法艺术的最高典范，其行书风格秀逸流畅、天然烂漫，千余年来被书家奉为圭臬，影响深远。",f:"据说王羲之酒醒后多次重写兰亭序，均不如酒酣时所作，感叹此乃天成。原作已失传，现存均为唐人摹本。"},
+    {id:"renmian",z:"ceramics",name:"人面鱼纹彩陶盆",era:"仰韶文化",d:"人面鱼纹彩陶盆高16.5厘米，口径39.5厘米，以细泥为胎，红陶黑彩。盆内壁绘有两组对称的人面鱼纹，人面圆形，耳旁和口中各衔一条鱼，形象神秘而生动。",s:"这是仰韶文化彩陶的代表作，也是中国原始艺术的杰出代表。人面鱼纹可能反映了原始先民的图腾崇拜和渔猎生活。",f:"关于人面鱼纹的含义，学界有图腾说、巫术说、生殖崇拜说等多种推测，至今仍是未解之谜。"},
+    {id:"tangsancai",z:"ceramics",name:"唐三彩骆驼载乐俑",era:"唐代",d:"唐三彩骆驼载乐俑高58厘米，骆驼昂首嘶鸣，背驮平台，上有五位乐师演奏笛、箜篌、琵琶、笙和拍板，中间一位女舞者翩翩起舞。色彩斑斓，造型生动。",s:"它是盛唐时期中西文化交流的生动见证，骆驼上的胡人乐师和汉族舞者同台演出，正是大唐开放包容的时代写照。",f:"骆驼背上的乐队演奏的既有中原乐器也有西域乐器，体现了丝绸之路上的文化交融，堪称唐代世界音乐。"},
+    {id:"yuanqh",z:"ceramics",name:"元青花鬼谷子下山图罐",era:"元代",d:"元青花鬼谷子下山图罐高27.5厘米，腹部绘鬼谷子乘坐由虎和豹拉的车下山，弟子苏代在旁恭候的情景。画面人物生动，山石花草精细，青花发色浓艳。",s:"这是元青花瓷器中的顶级珍品，其故事取材于战国策，2005年拍出2.3亿人民币的天价。",f:"元青花的蓝色来自进口钴料苏麻离青，这种颜料含铁量高，烧制后会在蓝色中呈现黑色结晶斑，形成独特的艺术效果。"},
+    {id:"hongshan",z:"jade",name:"红山文化玉龙",era:"红山文化",d:"红山文化玉龙高26厘米，墨绿色玉质，呈C形卷曲状，吻部前伸，梭形眼，颈背长鬣飘举，通体光滑无纹。造型简洁有力，气韵生动。",s:"红山文化玉龙被誉为中华第一龙，是目前发现的最早的龙形玉器之一，对研究中国龙文化的起源具有重要意义。",f:"这件玉龙是1971年在内蒙古翁牛特旗三星他拉村被一位农民在山上发现的，当时只觉得是一块好看的石头。"},
+    {id:"jinlv",z:"jade",name:"金缕玉衣",era:"西汉",d:"金缕玉衣是汉代皇帝和高级贵族的殓服，用金丝将玉片编缀而成。以中山靖王刘胜金缕玉衣为例，全长188厘米，由2498片玉片和约1100克金丝编成，分为头罩、上衣、裤筒、手套和鞋五部分。",s:"金缕玉衣体现了汉代人金玉在九窍则死人为之不朽的信仰，是汉代玉殓葬制度的巅峰，也是汉代工艺技术的集大成之作。",f:"制作一件金缕玉衣需要上百名工匠耗时两年以上，玉片需经过精心切割打磨，金丝要拉成仅0.5毫米粗细，工艺极其精细。"},
+    {id:"cuiyu",z:"jade",name:"翠玉白菜",era:"清代",d:"翠玉白菜高18.7厘米，宽9.1厘米，利用翡翠天然的色泽差异，将翠绿色雕为菜叶、白色雕为菜帮，菜叶上还停着两只昆虫——螽斯和蝗虫，寓意多子多孙。",s:"翠玉白菜将天然材质之美与精妙雕工完美结合，是中国玉雕巧雕技艺的巅峰之作，也是故宫博物院台北院区最著名的藏品之一。",f:"翠玉白菜原本是光绪帝瑾妃的嫁妆，白菜寓意清白，螽斯蝗虫寓意多子多福，是吉祥如意的象征。"},
+    {id:"susha",z:"silk",name:"素纱禅衣",era:"西汉",d:"素纱禅衣出土于长沙马王堆汉墓，衣长128厘米，通袖长190厘米。整件衣服仅重49克，薄如蝉翼，折叠后可放入火柴盒中。纱的经密度每厘米62根，纬密度每厘米24根。",s:"素纱禅衣是迄今世界上发现的最轻薄的丝织衣物，代表了汉代丝织工艺的最高水平，也证明了中国两千多年前就已掌握了极高水平的缫丝和织造技术。",f:"1987年一位老纺织工花了13年试图复制这件禅衣，最终织出的最轻复制品也有49.5克，仍然比原物重0.5克，古人工艺之精妙令人惊叹。"}
+  ]
+};
+
+/* ======================== 拼音口型系统 ======================== */
+// 紧凑拼音映射 (覆盖博物馆讲解常用字)
+const PY={};
+const _pydata="啊a呀ya哇wa哈ha大da发fa他ta拉la马ma吧ba怕pa那na达da塔ta撒sa杂za查cha沙sha扎zha的de了le是shi在zai有you和he人ren这zhe我wo们men来lai去qu到dao说shuo会hui对dui出chu能neng过guo着zhe子zi得de一yi七qi三san十shi天tian地di里li起qi你ni心xin见jian面mian今jin明ming前qian先xian千qian年nian间jian长chang国guo都dou多duo做zuo所suo或huo如ru应ying南nan北bei东dong西xi中zhong外wai右you口kou目mu手shou头tou足zu古gu代dai史shi文wen化hua艺yi术shu品pin器qi物wu宝bao珍zhen藏cang展zhan馆guan博bo览lan鉴jian赏shang美mei青qing铜tong陶tao瓷ci书shu画hua玉yu丝si锦jin绣xiu鼎ding尊zun钟zhong壶hu盘wan碗wan瓶ping罐guan盒he炉lu商shang周zhou汉han唐tang宋song元yuan清qing晋jin魏wei楚chu秦qin燕yan齐qi赵zhao鲁lu越yue吴wu蜀shu王wang后hou帝di侯hou将jiang相xiang公gong伯bo夫fu妃fei主zhu臣chen民min士shi农nong工gong祭ji祀si礼li乐yue歌ge舞wu诗shi词ci赋fu章zhang篇pian卷juan幅fu尺chi寸cun丈zhang步bu重zhong轻qing金jin银yin铁tie石shi木mu竹zhu麻ma皮pi骨gu角jiao牙ya珠zhu翠cui碧bi丹dan朱zhu墨mo彩cai编bian制zhi作zuo铸zhu锻duan刻ke雕diao琢zhuo磨mo绘hui写xie印yin染ran织zhi缝feng贴tie镶xiang上shang下xia高gao低di小xiao短duan宽kuan窄zhai厚hou薄bao深shen浅qian远yuan近jin新xin旧jiu真zhen假jia欢huan迎ying请qing看kan观guan听ting闻wen知zhi解jie学xue问wen想xiang念nian感gan叹tan赞zan颂song语yu龙long凤feng虎hu豹bao羊yang牛niu鱼yu鸟niao虫chong蛇she鹿lu狮shi象xiang鹤he莲lian梅mei兰lan以yi为wei而er且qie但dan与yu则ze之zhi其qi此ci彼bi何he安an乃nai遂sui因yin故gu亦yi犹you虽sui河he山shan水shui江jiang海hai湖hu泉quan溪xi云yun风feng雨yu雪xue霜shuang露lu月yue星xing光guang影ying色se红hong黄huang蓝lan绿lv紫zi白bai黑hei灰hui粉fen橙cheng褐he赤chi苍cang百bai万wan亿yi半ban双shuang两liang四si五wu六liu八ba九jiu零ling第di每mei各ge全quan总zong约yue余yu世shi界jie家jia城cheng乡xiang村cun镇zhen省sheng区qu县xian路lu街jie门men院yuan殿dian宫gong阁ge楼lou台tai生sheng死si成cheng败bai兴xing衰shuai盛sheng弱ruo强qiang壮zhuang丑chou善shan恶e贵gui贱jian编bian母mu戊wu四si方fang曾zeng乙yi清qing明ming河he图tu千qian里li兰lan亭ting序xu人ren面mian纹wen盆pen唐tang三san驼tuo载zai俑yong元yuan鬼gui谷gu罐guan红hong龙long缕lv衣yi翠cui菜cai素su纱sha禅chan羲xi孟meng择ze端duan张zhang刘liu汴bian京jing开kai封feng沙sha堆dui靖jing绪xu瑾jin妃fei故gu宫gong赫he型xing匠jiang片pian纺fang复fu原yuan价jia拍pai卖mai土tu现xian然ran就jiu还hai很hen它ta被bei从cong把ba让rang向xiang给gei很hen位wei种zhong件jian座zuo条tiao幅fu套tao枚mei尊zun对dui只zhi架jia把ba更geng最zui已yi并bing及ji与yu于yu则ze已yi又you只zhi正zheng在zai要yao没mei没mei再zai也ye而er则ze即ji便bian若ruo虽sui因yin所suo此ci彼bi其qi某mou该gai任ren何he各ge每mei全quan整zheng单dan双shuang两liang数shu量liang级ji倍bei分fen成cheng份fen种zhong类lei项xiang组zu批pi群qun帮bang堆dui串chuan排pai列lie行hang队dui班ban组zu系xi部bu类lei门men款kuan项xiang版ban式shi号hao名ming称cheng字zi号hao";
+_pydata.split(/(?<=\D)(?=[a-z])/).filter(Boolean).forEach(pair=>{
+  const m=pair.match(/^(.+?)([a-z]+)$/);
+  if(m) PY[m[1]]=m[2];
+});
+
+// 声母韵母分析
+function analyzePinyin(py){
+  if(!py)return{i:'',f:'a'};
+  const cls=['zh','ch','sh','z','c','s','b','p','m','f','d','t','n','l','g','k','h','j','q','x','r','y','w'];
+  for(const c of cls){if(py.startsWith(c)){const f=py.slice(c.length)||c;return{i:c,f:f==='v'?'v':f}}}
+  return{i:'',f:py};
+}
+
+// ARKit口型权重映射
+const VM={
+  'a':{jawOpen:.7},'o':{jawOpen:.4,mouthFunnel:.55,mouthPucker:.25},'e':{jawOpen:.3,mouthSmileLeft:.08,mouthSmileRight:.08},
+  'i':{jawOpen:.12,mouthSmileLeft:.28,mouthSmileRight:.28,mouthStretchLeft:.18,mouthStretchRight:.18},
+  'u':{jawOpen:.18,mouthFunnel:.7,mouthPucker:.55},'v':{jawOpen:.15,mouthFunnel:.55,mouthPucker:.35,mouthSmileLeft:.08,mouthSmileRight:.08},
+  'ai':{jawOpen:.58,mouthSmileLeft:.15,mouthSmileRight:.15},'ei':{jawOpen:.32,mouthSmileLeft:.1,mouthSmileRight:.1},
+  'ao':{jawOpen:.52,mouthFunnel:.25,mouthPucker:.12},'ou':{jawOpen:.32,mouthFunnel:.45,mouthPucker:.3},
+  'an':{jawOpen:.42,mouthClose:.12},'en':{jawOpen:.22,mouthClose:.08},'ang':{jawOpen:.55},'eng':{jawOpen:.3},
+  'ong':{jawOpen:.3,mouthFunnel:.35,mouthPucker:.18},'ia':{jawOpen:.5,mouthSmileLeft:.12,mouthSmileRight:.12},
+  'ie':{jawOpen:.28,mouthSmileLeft:.1,mouthSmileRight:.1},'iao':{jawOpen:.45,mouthSmileLeft:.1,mouthFunnel:.15},
+  'iu':{jawOpen:.22,mouthFunnel:.4,mouthPucker:.25},'ian':{jawOpen:.38,mouthSmileLeft:.1,mouthSmileRight:.1,mouthClose:.1},
+  'in':{jawOpen:.12,mouthSmileLeft:.15,mouthSmileRight:.15,mouthClose:.08},'ing':{jawOpen:.15,mouthSmileLeft:.12,mouthSmileRight:.12},
+  'iang':{jawOpen:.48,mouthSmileLeft:.1,mouthSmileRight:.1},'iong':{jawOpen:.28,mouthFunnel:.3,mouthPucker:.15},
+  'ua':{jawOpen:.5,mouthFunnel:.15},'uo':{jawOpen:.3,mouthFunnel:.45,mouthPucker:.2},
+  'uai':{jawOpen:.48,mouthFunnel:.1},'uei':{jawOpen:.3,mouthFunnel:.3,mouthSmileLeft:.08,mouthSmileRight:.08},
+  'uan':{jawOpen:.38,mouthFunnel:.2},'uen':{jawOpen:.2,mouthFunnel:.35,mouthClose:.08},
+  'uang':{jawOpen:.5,mouthFunnel:.15},'ve':{jawOpen:.2,mouthFunnel:.4,mouthSmileLeft:.08,mouthSmileRight:.08},
+  'van':{jawOpen:.28,mouthFunnel:.3,mouthSmileLeft:.08,mouthSmileRight:.08},'vn':{jawOpen:.12,mouthFunnel:.3,mouthClose:.1},
+  // 声母
+  'b':{mouthClose:.85,jawOpen:.04},'p':{mouthClose:.75,jawOpen:.06},'m':{mouthClose:.8,jawOpen:.03},
+  'f':{jawOpen:.1,mouthLowerDownLeft:.3,mouthLowerDownRight:.3,mouthClose:.25},
+  'd':{jawOpen:.22,tongueOut:.08},'t':{jawOpen:.28,tongueOut:.12},'n':{jawOpen:.12,mouthClose:.15,tongueOut:.04},
+  'l':{jawOpen:.18,tongueOut:.08},'g':{jawOpen:.22},'k':{jawOpen:.28},'h':{jawOpen:.18,mouthFunnel:.08},
+  'j':{jawOpen:.18,jawForward:.22,mouthSmileLeft:.08,mouthSmileRight:.08},
+  'q':{jawOpen:.22,jawForward:.18,mouthSmileLeft:.08,mouthSmileRight:.08},
+  'x':{jawOpen:.15,jawForward:.18,mouthSmileLeft:.12,mouthSmileRight:.12},
+  'zh':{jawOpen:.18,jawForward:.28},'ch':{jawOpen:.22,jawForward:.22},'sh':{jawOpen:.15,jawForward:.18,mouthFunnel:.12},
+  'r':{jawOpen:.12,jawForward:.18,mouthFunnel:.18},'z':{jawOpen:.12,jawForward:.22},'c':{jawOpen:.18,jawForward:.18},
+  's':{jawOpen:.1,jawForward:.18,mouthSmileLeft:.08,mouthSmileRight:.08},
+  'y':{jawOpen:.1,mouthSmileLeft:.15,mouthSmileRight:.15},'w':{jawOpen:.15,mouthFunnel:.35,mouthPucker:.2},
+  '_':{jawOpen:.18}
+};
+
+function getViseme(ch){
+  if(/[，。！？；、—…：""''（）《》\s]/.test(ch))return{jawOpen:0,mouthClose:.2};
+  if(!/[\u4e00-\u9fff]/.test(ch))return{jawOpen:.15};
+  const py=PY[ch];
+  if(!py)return{jawOpen:.2};
+  const{i,f}=analyzePinyin(py);
+  const iw=VM[i]||{};const fw=VM[f]||VM['a'];
+  const r={};const ks=new Set([...Object.keys(iw),...Object.keys(fw)]);
+  for(const k of ks)r[k]=(iw[k]||0)*.3+(fw[k]||0)*.7;
+  return r;
+}
+
+/* ======================== Three.js 场景 ======================== */
+const ctn=document.getElementById('canvas-container');
+const R=new THREE.WebGLRenderer({antialias:true,alpha:false});
+R.setPixelRatio(Math.min(devicePixelRatio,2));
+R.setSize(innerWidth,innerHeight);
+R.outputColorSpace=THREE.SRGBColorSpace;
+R.toneMapping=THREE.ACESFilmicToneMapping;
+R.toneMappingExposure=1.3;
+R.shadowMap.enabled=true;
+R.shadowMap.type=THREE.PCFSoftShadowMap;
+ctn.appendChild(R.domElement);
+
+const S=new THREE.Scene();
+
+// 渐变背景
+const bgC=document.createElement('canvas');bgC.width=2;bgC.height=512;
+const bgX=bgC.getContext('2d');
+const grd=bgX.createLinearGradient(0,0,0,512);
+grd.addColorStop(0,'#1e1e3a');grd.addColorStop(0.4,'#1a1a2e');grd.addColorStop(0.7,'#151528');grd.addColorStop(1,'#0f0f1a');
+bgX.fillStyle=grd;bgX.fillRect(0,0,2,512);
+const bgTex=new THREE.CanvasTexture(bgC);
+S.background=bgTex;
+
+const cam=new THREE.PerspectiveCamera(30,innerWidth/innerHeight,0.1,100);
+cam.position.set(0,1.55,3.0);cam.lookAt(0,1.3,0);
+
+// 灯光系统 - 博物馆风格
+S.add(new THREE.AmbientLight(0xfff8ef,0.45));
+const kl=new THREE.DirectionalLight(0xfff0d0,1.1);kl.position.set(2.5,3.5,2.5);kl.castShadow=true;
+kl.shadow.mapSize.set(1024,1024);kl.shadow.camera.near=.1;kl.shadow.camera.far=10;
+kl.shadow.camera.left=-2;kl.shadow.camera.right=2;kl.shadow.camera.top=2;kl.shadow.camera.bottom=-2;
+kl.shadow.bias=-0.001;S.add(kl);
+const fl=new THREE.DirectionalLight(0xd0d8ff,0.35);fl.position.set(-2,2.5,1.5);S.add(fl);
+const rl=new THREE.DirectionalLight(0xffccaa,0.55);rl.position.set(0,2.5,-2.5);S.add(rl);
+const bl=new THREE.PointLight(0x3355aa,0.2,5);bl.position.set(0,.1,1.5);S.add(bl);
+// 顶部聚光灯效果
+const sl=new THREE.SpotLight(0xfff5e0,0.6,8,Math.PI/6,0.5);sl.position.set(0,4,1);sl.target.position.set(0,1,0);S.add(sl);S.add(sl.target);
+
+// 地面
+const fG=new THREE.PlaneGeometry(12,12);const fM=new THREE.MeshStandardMaterial({color:0x1e1e32,roughness:.85,metalness:.05});
+const flr=new THREE.Mesh(fG,fM);flr.rotation.x=-Math.PI/2;flr.receiveShadow=true;S.add(flr);
+
+// 背景展墙
+const wG=new THREE.PlaneGeometry(8,5);const wM=new THREE.MeshStandardMaterial({color:0x252540,roughness:.92,metalness:.02});
+const wall=new THREE.Mesh(wG,wM);wall.position.set(0,2.5,-3);S.add(wall);
+// 展墙装饰线
+const lG=new THREE.PlaneGeometry(6,.02);const lM=new THREE.MeshBasicMaterial({color:0xc9a45c});
+const line=new THREE.Mesh(lG,lM);line.position.set(0,3.5,-2.99);S.add(line);
+const line2=new THREE.Mesh(lG.clone(),lM);line2.position.set(0,1.2,-2.99);S.add(line2);
+
+// 底座
+const pG=new THREE.CylinderGeometry(.8,.9,.08,32);const pM=new THREE.MeshStandardMaterial({color:0x2a2a45,roughness:.7,metalness:.15});
+const ped=new THREE.Mesh(pG,pM);ped.position.y=.04;ped.receiveShadow=true;S.add(ped);
+
+/* ======================== 3D数字人模型 ======================== */
+let model=null,mMeshes=[],mDict={},headB=null,neckB=null,spineB=null;
+let lArmB=null,rArmB=null,lForeB=null,rForeB=null,rShoB=null,lShoB=null;
+let loaded=false;
+
+const loader=new GLTFLoader();
+const draco=new DRACOLoader();draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
+loader.setDRACOLoader(draco);
+
+// 多个备选模型URL
+const URLS=[
+  'https://models.readyplayer.me/64bfa15f0e72c63d7c3924a7.glb',
+  'https://models.readyplayer.me/6460d84153b6f7cc3d75a58c.glb',
+  'https://models.readyplayer.me/6460d95353b6f7cc3d75a590.glb'
+];
+
+function tryLoad(idx=0){
+  if(idx>=URLS.length){hideLoad();buildChar();return}
+  const bar=document.getElementById('ldBar');
+  bar.style.width=`${((idx+1)/URLS.length)*80}%`;
+  loader.load(URLS[idx],gltf=>{
+    const m=gltf.scene;
+    m.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true;c.frustumCulled=false;
+      if(c.morphTargetDictionary){mMeshes.push(c);Object.assign(mDict,c.morphTargetDictionary)}}});
+    m.traverse(c=>{if(c.isBone){const n=c.name.toLowerCase();
+      if(n==='head')headB=c;else if(n==='neck')neckB=c;
+      else if(n.includes('spine1')||n.includes('spine2')){if(!spineB)spineB=c}
+      else if(n==='leftarm'||n==='leftupperarm')lArmB=c;
+      else if(n==='rightarm'||n==='rightupperarm')rArmB=c;
+      else if(n==='leftforearm'||n==='leftlowerarm')lForeB=c;
+      else if(n==='rightforearm'||n==='rightlowerarm')rForeB=c;
+      else if(n==='leftshoulder')lShoB=c;else if(n==='rightshoulder')rShoB=c}});
+    const box=new THREE.Box3().setFromObject(m);const sz=box.getSize(new THREE.Vector3());
+    const sc=1.75/sz.y;m.scale.setScalar(sc);
+    const nb=new THREE.Box3().setFromObject(m);m.position.y=-nb.min.y;
+    S.add(m);model=m;loaded=true;hideLoad();
+    console.log('3D模型加载成功，morph targets:',Object.keys(mDict).length);
+    setTimeout(startGuide,800);
+  },p=>{
+    if(p.total>0){const pct=Math.round(p.loaded/p.total*100);
+    document.querySelector('#ld p').textContent=`加载3D模型 ${pct}%`;
+    bar.style.width=`${pct}%`}
+  },()=>{console.warn('URL',idx,'failed');tryLoad(idx+1)});
+}
+
+function hideLoad(){document.getElementById('ld').classList.add('off')}
+
+/* ====== 后备：高质量程序化角色 ====== */
+function buildChar(){
+  loaded=true;hideLoad();
+  const g=new THREE.Group();
+
+  // 皮肤材质
+  const skin=new THREE.MeshPhysicalMaterial({color:0xf2c9a0,roughness:.45,metalness:.02,clearcoat:.1,clearcoatRoughness:.8,sheen:1,sheenRoughness:.6,sheenColor:new THREE.Color(0xffe0cc)});
+  // 西装材质
+  const suit=new THREE.MeshPhysicalMaterial({color:0x1a1a3a,roughness:.6,metalness:.08,sheen:.3,sheenRoughness:.8,sheenColor:new THREE.Color(0x3344aa)});
+  // 内衬材质
+  const shirt=new THREE.MeshPhysicalMaterial({color:0xf5f0e8,roughness:.5,metalness:.0});
+  // 头发材质
+  const hairM=new THREE.MeshPhysicalMaterial({color:0x0a0a0a,roughness:.55,metalness:.15,sheen:.8,sheenRoughness:.4,sheenColor:new THREE.Color(0x332211)});
+  // 嘴唇
+  const lipM=new THREE.MeshPhysicalMaterial({color:0xcc7777,roughness:.3,metalness:.05,clearcoat:.3});
+  // 眼睛
+  const eyeW=new THREE.MeshPhysicalMaterial({color:0xfaf5ef,roughness:.15,metalness:.0});
+  const eyeB=new THREE.MeshPhysicalMaterial({color:0x221a12,roughness:.1,metalness:.2,clearcoat:1,clearcoatRoughness:.1});
+  const eyeH=new THREE.MeshPhysicalMaterial({color:0x111111,roughness:.05,metalness:.3});
+
+  // 身体（西装外套）
+  const bodyG=new THREE.CylinderGeometry(.2,.17,.75,16,1);
+  const body=new THREE.Mesh(bodyG,suit);body.position.y=.78;body.castShadow=true;g.add(body);
+  // 肩部加宽
+  const shG=new THREE.SphereGeometry(.12,16,8,0,Math.PI*2,0,Math.PI/2);
+  const ls=new THREE.Mesh(shG,suit);ls.position.set(-.22,.95,0);ls.scale.set(1,.6,1);g.add(ls);
+  const rs=new THREE.Mesh(shG,suit);rs.position.set(.22,.95,0);rs.scale.set(1,.6,1);g.add(rs);
+  // 内衬
+  const shG2=new THREE.PlaneGeometry(.18,.4);const sh=new THREE.Mesh(shG2,shirt);sh.position.set(0,.88,.18);g.add(sh);
+
+  // 领部
+  const nkG=new THREE.CylinderGeometry(.06,.08,.12,12);const nk=new THREE.Mesh(nkG,skin);nk.position.y=1.18;g.add(nk);
+
+  // 头部 - 更精细的形状
+  const hdG=new THREE.SphereGeometry(.155,32,24);
+  // 修改头部形状使其更椭圆
+  const hdP=hdG.attributes.position;
+  for(let i=0;i<hdP.count;i++){
+    const x=hdP.getX(i),y=hdP.getY(i),z=hdP.getZ(i);
+    hdP.setX(i,x*1.0);hdP.setY(i,y*1.12);hdP.setZ(i,z*1.05);
+  }
+  hdG.computeVertexNormals();
+  const hd=new THREE.Mesh(hdG,skin);hd.position.y=1.42;hd.castShadow=true;g.add(hd);
+
+  // 面部 - 前面略微扁平化以获得更好的面部轮廓
+  // 下巴
+  const chG=new THREE.SphereGeometry(.05,16,8);
+  const chP=chG.attributes.position;
+  for(let i=0;i<chP.count;i++){chP.setY(i,chP.getY(i)*.6)}
+  chG.computeVertexNormals();
+  const chin=new THREE.Mesh(chG,skin);chin.position.set(0,1.28,.12);g.add(chin);
+
+  // 眼窝
+  const esG=new THREE.SphereGeometry(.032,16,12);
+  const leye=new THREE.Mesh(esG,eyeW);leye.position.set(-.052,1.46,.14);g.add(leye);
+  const reye=new THREE.Mesh(esG.clone(),eyeW);reye.position.set(.052,1.46,.14);g.add(reye);
+  // 虹膜
+  const irG=new THREE.CircleGeometry(.018,16);
+  const li=new THREE.Mesh(irG,eyeB);li.position.set(-.052,1.46,.16);g.add(li);
+  const ri=new THREE.Mesh(irG.clone(),eyeB);ri.position.set(.052,1.46,.16);g.add(ri);
+  // 瞳孔
+  const puG=new THREE.CircleGeometry(.009,12);
+  const lp=new THREE.Mesh(puG,eyeH);lp.position.set(-.052,1.46,.162);g.add(lp);
+  const rp=new THREE.Mesh(puG.clone(),eyeH);rp.position.set(.052,1.46,.162);g.add(rp);
+  // 上眼睑
+  const elG=new THREE.PlaneGeometry(.05,.008);
+  const elM=new THREE.MeshBasicMaterial({color:0x2a1a10,transparent:true,opacity:.6});
+  const lel=new THREE.Mesh(elG,elM);lel.position.set(-.052,1.478,.155);g.add(lel);
+  const rel=new THREE.Mesh(elG.clone(),elM);rel.position.set(.052,1.478,.155);g.add(rel);
+
+  // 眉毛
+  const brG=new THREE.PlaneGeometry(.045,.006);
+  const brM=new THREE.MeshBasicMaterial({color:0x1a1008,transparent:true,opacity:.7});
+  const lb=new THREE.Mesh(brG,brM);lb.position.set(-.052,1.49,.155);lb.rotation.z=.05;g.add(lb);
+  const rb=new THREE.Mesh(brG.clone(),brM);rb.position.set(.052,1.49,.155);rb.rotation.z=-.05;g.add(rb);
+
+  // 鼻子
+  const nsG=new THREE.ConeGeometry(.012,.04,8);
+  const nose=new THREE.Mesh(nsG,skin);nose.position.set(0,1.43,.16);nose.rotation.x=Math.PI/2*.8;g.add(nose);
+  // 鼻翼
+  const nwG=new THREE.SphereGeometry(.008,8,8);
+  const lnw=new THREE.Mesh(nwG,skin);lnw.position.set(-.015,1.42,.16);g.add(lnw);
+  const rnw=new THREE.Mesh(nwG.clone(),skin);rnw.position.set(.015,1.42,.16);g.add(rnw);
+
+  // 嘴巴
+  const moG=new THREE.TorusGeometry(.025,.006,8,20,Math.PI);
+  const mouth=new THREE.Mesh(moG,lipM);mouth.position.set(0,1.37,.155);mouth.rotation.x=Math.PI;mouth.rotation.z=Math.PI;g.add(mouth);
+  // 上唇
+  const ulG=new THREE.TorusGeometry(.022,.004,8,16,Math.PI);
+  const ul=new THREE.Mesh(ulG,lipM);ul.position.set(0,1.375,.155);g.add(ul);
+
+  // 耳朵
+  const eaG=new THREE.SphereGeometry(.02,8,8);
+  const lea=new THREE.Mesh(eaG,skin);lea.position.set(-.16,1.43,0);lea.scale.set(.4,1,.6);g.add(lea);
+  const rea=new THREE.Mesh(eaG.clone(),skin);rea.position.set(.16,1.43,0);rea.scale.set(.4,1,.6);g.add(rea);
+
+  // 头发 - 更精细
+  const hrG=new THREE.SphereGeometry(.17,32,24,0,Math.PI*2,0,Math.PI*.6);
+  const hrP=hrG.attributes.position;
+  for(let i=0;i<hrP.count;i++){
+    let x=hrP.getX(i),y=hrP.getY(i),z=hrP.getZ(i);
+    // 头发比头部稍大
+    hrP.setX(i,x*1.1);hrP.setY(i,y*1.05+0.01);hrP.setZ(i,z*1.08);
+  }
+  hrG.computeVertexNormals();
+  const hr=new THREE.Mesh(hrG,hairM);hr.position.y=1.45;g.add(hr);
+  // 后发
+  const bhG=new THREE.SphereGeometry(.16,16,16,0,Math.PI*2,Math.PI*.3,Math.PI*.5);
+  const bhr=new THREE.Mesh(bhG,hairM);bhr.position.set(0,1.4,-.02);bhr.scale.set(1,1.2,1);g.add(bhr);
+  // 刘海
+  const bgG=new THREE.PlaneGeometry(.28,.06);
+  const bgC=document.createElement('canvas');bgC.width=128;bgC.height=32;
+  const bgCtx=bgC.getContext('2d');
+  bgCtx.fillStyle='#0a0a0a';bgCtx.fillRect(0,0,128,32);
+  bgCtx.clearRect(5,28,10,4);bgCtx.clearRect(25,28,10,4);bgCtx.clearRect(50,28,10,4);
+  bgCtx.clearRect(75,28,10,4);bgCtx.clearRect(100,28,10,4);
+  const bgTex=new THREE.CanvasTexture(bgC);
+  const bgM=new THREE.MeshBasicMaterial({map:bgTex,transparent:true,alphaTest:.5});
+  const bangs=new THREE.Mesh(bgG,bgM);bangs.position.set(0,1.54,.14);g.add(bangs);
+
+  // 手臂
+  const armG=new THREE.CylinderGeometry(.035,.03,.5,10);
+  const la=new THREE.Mesh(armG,suit);la.position.set(-.26,.95,.0);la.rotation.z=.12;g.add(la);
+  const ra=new THREE.Mesh(armG.clone(),suit);ra.position.set(.26,.95,.0);ra.rotation.z=-.12;g.add(ra);
+  // 前臂
+  const faG=new THREE.CylinderGeometry(.03,.025,.4,10);
+  const lfa=new THREE.Mesh(faG,skin);lfa.position.set(-.3,.68,.02);lfa.rotation.z=.05;g.add(lfa);
+  const rfa=new THREE.Mesh(faG.clone(),skin);rfa.position.set(.3,.68,.02);rfa.rotation.z=-.05;g.add(rfa);
+  // 手
+  const haG=new THREE.SphereGeometry(.03,8,8);
+  const lha=new THREE.Mesh(haG,skin);lha.position.set(-.32,.47,.02);lha.scale.set(1,.7,1);g.add(lha);
+  const rha=new THREE.Mesh(haG.clone(),skin);rha.position.set(.32,.47,.02);rha.scale.set(1,.7,1);g.add(rha);
+
+  // 腿
+  const legG=new THREE.CylinderGeometry(.055,.045,.6,10);
+  const ll=new THREE.Mesh(legG,suit);ll.position.set(-.08,.3,0);g.add(ll);
+  const rl=new THREE.Mesh(legG.clone(),suit);rl.position.set(.08,.3,0);g.add(rl);
+
+  // 工牌
+  const bC=document.createElement('canvas');bC.width=140;bC.height=100;
+  const bx=bC.getContext('2d');
+  bx.fillStyle='#fff';bx.fillRect(0,0,140,100);
+  bx.fillStyle='#c9a45c';bx.fillRect(0,0,140,4);bx.fillRect(0,96,140,4);
+  bx.fillStyle='#333';bx.font='bold 18px sans-serif';bx.textAlign='center';bx.fillText('小文',70,38);
+  bx.fillStyle='#888';bx.font='11px sans-serif';bx.fillText('讲解员',70,58);
+  bx.fillStyle='#c9a45c';bx.font='9px sans-serif';bx.fillText('中华文明博物馆',70,78);
+  const bTex=new THREE.CanvasTexture(bC);
+  const bG2=new THREE.PlaneGeometry(.06,.042);
+  const bM2=new THREE.MeshBasicMaterial({map:bTex});
+  const badge=new THREE.Mesh(bG2,bM2);badge.position.set(.1,1.02,.2);g.add(badge);
+
+  S.add(g);model=g;
+
+  // 为后备角色添加虚拟morph target系统
+  mMeshes=[];
+  mDict={
+    jawOpen:0,mouthClose:1,mouthFunnel:2,mouthPucker:3,
+    mouthSmileLeft:4,mouthSmileRight:5,mouthStretchLeft:6,mouthStretchRight:7,
+    mouthLowerDownLeft:8,mouthLowerDownRight:8,mouthPressLeft:9,mouthPressRight:9,
+    mouthUpperUpLeft:10,mouthUpperUpRight:10,mouthDimpleLeft:11,mouthDimpleRight:11,
+    eyeBlinkLeft:12,eyeBlinkRight:13,eyeWideLeft:14,eyeWideRight:15,
+    eyeLookUpLeft:16,eyeLookDownLeft:17,eyeLookOutLeft:18,eyeLookInLeft:19,
+    eyeLookUpRight:16,eyeLookDownRight:17,eyeLookOutRight:18,eyeLookInRight:19,
+    browInnerUp:20,browOuterUpLeft:21,browOuterUpRight:22,browDownLeft:23,browDownRight:23,
+    cheekPuff:24,noseSneerLeft:25,noseSneerRight:25,jawForward:26,jawLeft:27,jawRight:28,
+    tongueOut:29,chinRaiser:30,mouthFrownLeft:31,mouthFrownRight:31,
+    mouthRollLower:32,mouthRollUpper:33,mouthShrugLower:34,mouthShrugUpper:35
+  };
+
+  setTimeout(startGuide,600);
+}
+
+/* ======================== 动画状态 ======================== */
+const A={
+  blinkT:0,blinkI:3+Math.random()*3,blinking:false,blinkPh:0,
+  breathePh:0,swayPh:0,eyePh:0,
+  speaking:false,speakText:'',charIdx:0,charTimer:null,
+  viseme:{},tViseme:{},exprMode:'casual',tExpr:{},curExpr:{},
+  gesture:null,gestProg:0,
+  headRot:{x:0,y:0,z:0},tHeadRot:{x:0,y:0,z:0},
+  morphVals:{} // 用于后备角色的形态值存储
+};
+
+// 表情预设
+const EP={
+  casual:{mouthSmileLeft:.22,mouthSmileRight:.22,browInnerUp:0,eyeWideLeft:0,eyeWideRight:0,cheekPuff:.04},
+  story:{mouthSmileLeft:.1,mouthSmileRight:.1,browInnerUp:.22,eyeWideLeft:.1,eyeWideRight:.1,cheekPuff:0},
+  pause:{mouthSmileLeft:.06,mouthSmileRight:.06,browInnerUp:0,eyeWideLeft:0,eyeWideRight:0,cheekPuff:0},
+  greet:{mouthSmileLeft:.38,mouthSmileRight:.38,browInnerUp:.15,eyeWideLeft:.08,eyeWideRight:.08,cheekPuff:.08}
+};
+
+// 设置morph权重
+function setMW(name,val){
+  val=Math.max(0,Math.min(1,val));
+  A.morphVals[name]=val;
+  if(mMeshes.length>0&&mMeshes[0].morphTargetInfluences){
+    const idx=mDict[name];
+    if(idx!==undefined&&idx<mMeshes[0].morphTargetInfluences.length){
+      for(const m of mMeshes){
+        if(m.morphTargetDictionary&&m.morphTargetDictionary[name]!==undefined){
+          m.morphTargetInfluences[m.morphTargetDictionary[name]]=val;
+        }
+      }
+    }
+  }
+  // 后备角色动画
+  if(!model||mMeshes.length>0)return;
+  // 对后备角色应用简化动画
+  const ch=model.children;
+  if(name==='jawOpen'){
+    // 嘴巴开合
+    const mouth=ch.find((_,i)=>{const c=ch[i];return c.position&&Math.abs(c.position.y-1.37)<.01&&Math.abs(c.position.z-.155)<.01});
+    // 简化：移动下巴和嘴巴
+    const ch2=ch.find(c=>c.position&&Math.abs(c.position.y-1.28)<.02&&c.position.z>.1);
+    if(ch2)ch2.position.y=1.28-val*.02;
+  }
+  if(name==='eyeBlinkLeft'||name==='eyeBlinkRight'){
+    // 眼睑动画
+    const eyelids=ch.filter(c=>c.position&&Math.abs(c.position.y-1.478)<.01);
+    eyelids.forEach(el=>{if(el.material){el.material.opacity=.3+val*.7;el.scale.y=1+val*3}});
+  }
+  if(name==='mouthSmileLeft'||name==='mouthSmileRight'){
+    // 微笑 - 通过嘴巴形状变化模拟
+  }
+  if(name==='browInnerUp'){
+    const brows=ch.filter(c=>c.position&&Math.abs(c.position.y-1.49)<.01);
+    brows.forEach(b=>{b.position.y=1.49+val*.012});
+  }
+}
+
+function getMW(name){return A.morphVals[name]||0}
+
+// 眨眼
+function updBlink(dt){
+  A.blinkT+=dt;
+  if(!A.blinking&&A.blinkT>=A.blinkI){
+    A.blinking=true;A.blinkPh=0;A.blinkT=0;A.blinkI=2.5+Math.random()*4;
+  }
+  if(A.blinking){
+    A.blinkPh+=dt*9;
+    const t=A.blinkPh;let v=0;
+    if(t<1)v=t;else if(t<2)v=2-t;
+    else{v=0;A.blinking=false}
+    setMW('eyeBlinkLeft',v*.85);setMW('eyeBlinkRight',v*.85);
+  }
+}
+
+// 呼吸
+function updBreath(dt){
+  A.breathePh+=dt*1.3;
+  if(model){model.position.y+=Math.sin(A.breathePh)*.0015}
+}
+
+// 空闲微动
+function updIdle(dt){
+  A.swayPh+=dt*.55;A.eyePh+=dt*.35;
+  if(!A.speaking){
+    A.tHeadRot={
+      x:Math.sin(A.swayPh)*.012,
+      y:Math.sin(A.swayPh*.7+1)*.018,
+      z:Math.sin(A.swayPh*.5)*.004
+    };
+  }
+  // 眼球微动
+  const ex=Math.sin(A.eyePh)*.12;const ey=Math.cos(A.eyePh*.8)*.08;
+  setMW('eyeLookOutLeft',Math.max(0,ex));setMW('eyeLookInLeft',Math.max(0,-ex));
+  setMW('eyeLookOutRight',Math.max(0,-ex));setMW('eyeLookInRight',Math.max(0,ex));
+  setMW('eyeLookUpLeft',Math.max(0,ey));setMW('eyeLookDownLeft',Math.max(0,-ey));
+  setMW('eyeLookUpRight',Math.max(0,ey));setMW('eyeLookDownRight',Math.max(0,-ey));
+}
+
+// 口型更新
+function updViseme(dt){
+  const lf=1-Math.exp(-14*dt);
+  const all={...A.tExpr,...A.tViseme};
+  if(A.speaking){
+    const sm=A.exprMode==='casual'?.12:.04;
+    all.mouthSmileLeft=(all.mouthSmileLeft||0)+sm;
+    all.mouthSmileRight=(all.mouthSmileRight||0)+sm;
+  }
+  for(const[k,v]of Object.entries(all)){
+    const c=getMW(k);setMW(k,c+(v-c)*lf);
+  }
+  // 清零不在目标中的morph
+  for(const k of Object.keys(A.morphVals)){
+    if(all[k]===undefined&&A.morphVals[k]>0.001){
+      setMW(k,A.morphVals[k]*(1-lf));
+    }
+  }
+}
+
+// 头部骨骼
+function updHead(dt){
+  const lf=1-Math.exp(-6*dt);
+  const t=A.tHeadRot;
+  if(headB){headB.rotation.x+=(t.x-headB.rotation.x)*lf;headB.rotation.y+=(t.y-headB.rotation.y)*lf;headB.rotation.z+=(t.z-headB.rotation.z)*lf}
+  if(neckB){neckB.rotation.x+=(t.x*.5-neckB.rotation.x)*lf;neckB.rotation.y+=(t.y*.5-neckB.rotation.y)*lf}
+}
+
+// 手势
+function updGest(dt){
+  if(!A.gesture)return;
+  A.gestProg+=dt/A.gesture.dur;
+  if(A.gestProg>=1){
+    // 恢复姿态
+    if(rArmB){rArmB.rotation.z+=(0-rArmB.rotation.z)*.08;rArmB.rotation.x+=(0-rArmB.rotation.x)*.08}
+    if(lArmB){lArmB.rotation.z+=(0-lArmB.rotation.z)*.08;lArmB.rotation.x+=(0-lArmB.rotation.x)*.08}
+    if(rForeB)rForeB.rotation.x+=(0-rForeB.rotation.x)*.08;
+    if(lForeB)lForeB.rotation.x+=(0-lForeB.rotation.x)*.08;
+    if(A.gestProg>1.3){A.gesture=null;A.gestProg=0}
+    return;
+  }
+  const t=A.gestProg;
+  const e=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+  const g=A.gesture.type;
+  if(g==='nod')A.tHeadRot.x=Math.sin(e*Math.PI)*.1;
+  else if(g==='handR'){
+    if(rArmB){rArmB.rotation.z=-.7*e;rArmB.rotation.x=-.25*e}
+    if(rForeB)rForeB.rotation.x=-.4*e;
+  }else if(g==='handP'){
+    if(rArmB){rArmB.rotation.z=-.5*e;rArmB.rotation.x=-.45*e}
+    if(rForeB)rForeB.rotation.x=-.25*e;
+  }else if(g==='both'){
+    if(rArmB){rArmB.rotation.z=-.45*e;rArmB.rotation.x=-.15*e}
+    if(lArmB){lArmB.rotation.z=.45*e;lArmB.rotation.x=-.15*e}
+  }
+  // 后备角色手势
+  if(mMeshes.length===0&&model){
+    const ch=model.children;
+    // 简单的手臂动画
+    if(g==='handR'||g==='handP'){
+      const rArm=ch.find(c=>c.position&&Math.abs(c.position.x-.26)<.01&&c.position.y>.9);
+      if(rArm){rArm.rotation.z=-.4*e;rArm.rotation.x=-.3*e}
+    }
+    if(g==='both'){
+      const arms=ch.filter(c=>c.position&&Math.abs(c.position.y-.95)<.05&&c.position.x!==0);
+      arms.forEach(a=>{a.rotation.x=-.2*e});
+    }
+  }
+}
+
+function trigGest(type,dur=1.1){A.gesture={type,dur};A.gestProg=0}
+
+/* ======================== 语音合成 ======================== */
+let curUtt=null,queue=[],active=false;
+
+function speak(text,mode='casual',cb=null){
+  if(!speechSynthesis){if(cb)cb();return}
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang='zh-CN';u.rate=.88;u.pitch=1.15;u.volume=1;
+  const vs=speechSynthesis.getVoices();
+  const v=vs.find(v=>v.lang.startsWith('zh')&&/female|女/i.test(v.name))
+    ||vs.find(v=>v.lang==='zh-CN')||vs.find(v=>v.lang.startsWith('zh'));
+  if(v)u.voice=v;
+
+  curUtt=u;A.speaking=true;A.speakText=text;A.charIdx=0;
+  A.exprMode=mode;A.tExpr={...EP[mode]};
+  active=true;updST(true);
+
+  // 字符节奏口型驱动
+  let ci=0;const cd=135;
+  A.charTimer=setInterval(()=>{
+    if(ci>=text.length||!A.speaking){clearInterval(A.charTimer);return}
+    const ch=text[ci];
+    if(/[\u4e00-\u9fff]/.test(ch)){A.tViseme=getViseme(ch)}
+    else if(/[，。！？；、—…：]/.test(ch)){
+      A.tViseme={jawOpen:0,mouthClose:.25};
+      if(/[。！？]/.test(ch)&&Math.random()<.45)trigGest('nod',.7);
+      if(Math.random()<.25)trigGest('handR',.9);
+    }else{A.tViseme={jawOpen:.08}}
+    ci++;A.charIdx=ci;
+  },cd);
+
+  u.onend=()=>{
+    clearInterval(A.charTimer);A.speaking=false;A.tViseme={};
+    A.tExpr={...EP['pause']};A.exprMode='pause';
+    active=false;curUtt=null;updST(false);
+    setTimeout(()=>{if(!A.speaking){A.tExpr={...EP['casual']};A.exprMode='casual'}},700);
+    if(cb)cb();
+  };
+  u.onerror=()=>{
+    clearInterval(A.charTimer);A.speaking=false;A.tViseme={};active=false;curUtt=null;updST(false);if(cb)cb();
+  };
+  speechSynthesis.speak(u);
+}
+
+function stopSp(){
+  speechSynthesis.cancel();clearInterval(A.charTimer);
+  A.speaking=false;A.tViseme={};A.tExpr={...EP['casual']};A.exprMode='casual';
+  active=false;curUtt=null;updST(false);
+}
+
+function updST(on){
+  const el=document.getElementById('st');
+  document.getElementById('stT').textContent=on?'讲解中':'就绪';
+  el.classList.toggle('on',on);
+}
+
+/* ======================== 字幕 ======================== */
+function sub(t){document.getElementById('subtitle').innerHTML=`<span class="sp">小文</span>${t}`}
+
+/* ======================== 讲解逻辑 ======================== */
+let curZone=null,scriptQ=[],guideOn=false,lastGT=0;
+
+function genZoneTour(zid){
+  const z=M.zones.find(x=>x.id===zid);if(!z)return[];
+  const xs=M.ex.filter(x=>x.z===zid);
+  const s=[{t:z.intro,m:'greet',sub:z.intro}];
+  for(const x of xs){
+    s.push({t:`接下来，我们来看${x.era}的${x.name}。${x.d}`,m:'story',sub:`${x.name} — ${x.era}`});
+    s.push({t:x.s,m:'story',sub:`${x.name} — 历史价值`});
+    s.push({t:`有趣的是，${x.f}`,m:'casual',sub:`${x.name} — 趣闻`});
+  }
+  s.push({t:`${z.name}的讲解就到这里。如果您还想了解更多，可以继续选择其他展区或展品。`,m:'greet',sub:'讲解完毕，感谢聆听'});
+  return s;
+}
+
+function genExTour(eid){
+  const x=M.ex.find(e=>e.id===eid);if(!x)return[];
+  return[
+    {t:`现在为您介绍${x.era}的${x.name}。`,m:'story',sub:`${x.name} — ${x.era}`},
+    {t:x.d,m:'story',sub:`${x.name} — 文物详情`},
+    {t:x.s,m:'story',sub:`${x.name} — 历史价值`},
+    {t:`有趣的是，${x.f}`,m:'casual',sub:`${x.name} — 趣闻`}
+  ];
+}
+
+function playQ(scripts){
+  scriptQ=[...scripts];guideOn=true;playNext();
+}
+
+function playNext(){
+  if(!scriptQ.length){
+    guideOn=false;sub('请选择展区或展品，我将继续为您讲解。');
+    A.tExpr={...EP['greet']};trigGest('both',1.3);
+    return;
+  }
+  const{t,m,sub:s}=scriptQ.shift();
+  sub(s||t);
+  speak(t,m,()=>setTimeout(playNext,500));
+}
+
+function startZone(zid){
+  stopSp();scriptQ=[];curZone=zid;
+  playQ(genZoneTour(zid));updXList(zid);
+  document.querySelectorAll('.zbtn').forEach(b=>b.classList.toggle('on',b.dataset.zid===zid));
+}
+
+function startEx(eid){
+  stopSp();scriptQ=[];playQ(genExTour(eid));
+}
+
+function startGuide(){
+  playQ([{t:M.greeting,m:'greet',sub:M.greeting}]);
+  setTimeout(()=>trigGest('both',1.3),400);
+  setTimeout(()=>trigGest('nod',.7),2200);
+}
+
+/* ======================== UI初始化 ======================== */
+function initUI(){
+  const zp=document.getElementById('zones');
+  for(const z of M.zones){
+    const b=document.createElement('button');b.className='zbtn';b.dataset.zid=z.id;
+    b.innerHTML=`<span>${z.name}</span>`;
+    b.onclick=()=>startZone(z.id);zp.appendChild(b);
+  }
+  document.getElementById('bPlay').onclick=()=>{
+    if(!guideOn&&!A.speaking){curZone?startZone(curZone):startGuide()}
+  };
+  document.getElementById('bStop').onclick=()=>{stopSp();scriptQ=[];guideOn=false;sub('已停止讲解。请选择展区继续。')};
+  document.getElementById('bList').onclick=()=>document.getElementById('xlist').classList.toggle('show');
+}
+
+function updXList(zid){
+  const l=document.getElementById('xl');l.innerHTML='';
+  for(const x of M.ex.filter(e=>e.z===zid)){
+    const d=document.createElement('div');d.className='xi';
+    d.innerHTML=`<div class="n">${x.name}</div><div class="e">${x.era}</div>`;
+    d.onclick=()=>{startEx(x.id);document.getElementById('xlist').classList.remove('show')};
+    l.appendChild(d);
+  }
+  document.getElementById('xlist').querySelector('h3').textContent=
+    M.zones.find(z=>z.id===zid)?.name+' 展品列表'||'展品列表';
+}
+
+/* ======================== 主循环 ======================== */
+const clock=new THREE.Clock();
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),.05);
+  if(!loaded){R.render(S,cam);return}
+
+  updBlink(dt);updBreath(dt);updIdle(dt);updViseme(dt);updHead(dt);updGest(dt);
+
+  // 说话时随机手势和微动
+  if(A.speaking){
+    const now=performance.now();
+    if(now-lastGT>2800+Math.random()*4500){
+      const gs=['nod','handR','handP'];trigGest(gs[Math.floor(Math.random()*gs.length)],.7+Math.random()*.5);
+      lastGT=now;
+    }
+    A.tHeadRot={
+      x:Math.sin(now*.0008)*.018,
+      y:Math.sin(now*.0005+2)*.025,
+      z:Math.sin(now*.0003)*.005
+    };
+    // 讲到故事时微抬眉
+    if(A.exprMode==='story'){
+      const tb=EP.story.browInnerUp+Math.sin(now*.001)*.05;
+      A.tExpr.browInnerUp=tb;
+    }
+  }
+
+  R.render(S,cam);
+}
+
+window.addEventListener('resize',()=>{
+  cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);
+});
+
+// 语音初始化
+if(speechSynthesis){
+  speechSynthesis.getVoices();
+  speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();
+}
+
+initUI();animate();tryLoad(0);
+</script>
+</body>
+</html>
