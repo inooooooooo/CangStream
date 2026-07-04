@@ -1,0 +1,1248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>博物馆3D数字人讲解员</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #1a1a2e; overflow: hidden; font-family: 'Microsoft YaHei', sans-serif; }
+#canvas-container { width: 100vw; height: 100vh; position: relative; }
+canvas { display: block; }
+#ui-panel {
+  position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+  background: rgba(20, 20, 40, 0.85); backdrop-filter: blur(12px);
+  border: 1px solid rgba(255,255,255,0.1); border-radius: 16px;
+  padding: 20px 30px; color: #e0e0e0; max-width: 700px; width: 90%;
+}
+#subtitle {
+  font-size: 16px; line-height: 1.6; min-height: 48px; margin-bottom: 14px;
+  text-align: center; color: #f0e6d3;
+}
+#subtitle .highlight { color: #ffd700; font-weight: 600; }
+.controls { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.btn {
+  padding: 10px 24px; border: none; border-radius: 24px; cursor: pointer;
+  font-size: 14px; font-weight: 500; transition: all 0.3s;
+  font-family: inherit;
+}
+.btn-primary { background: linear-gradient(135deg, #667eea, #764ba2); color: #fff; }
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 4px 15px rgba(102,126,234,0.4); }
+.btn-secondary { background: rgba(255,255,255,0.1); color: #ccc; border: 1px solid rgba(255,255,255,0.2); }
+.btn-secondary:hover { background: rgba(255,255,255,0.2); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+#status-indicator {
+  position: absolute; top: 20px; right: 20px;
+  display: flex; align-items: center; gap: 8px;
+  color: #aaa; font-size: 13px;
+}
+#status-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #4caf50;
+  animation: pulse 2s infinite;
+}
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+#title-bar {
+  position: absolute; top: 20px; left: 20px;
+  color: #f0e6d3; font-size: 18px; font-weight: 600;
+  text-shadow: 0 2px 8px rgba(0,0,0,0.5);
+}
+#exhibit-info {
+  position: absolute; top: 60px; left: 20px;
+  color: #b0a090; font-size: 13px;
+}
+#loading {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  background: #1a1a2e; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; z-index: 1000;
+  color: #e0d0c0; font-size: 16px;
+}
+#loading .spinner {
+  width: 40px; height: 40px; border: 3px solid rgba(255,255,255,0.1);
+  border-top-color: #764ba2; border-radius: 50%;
+  animation: spin 1s linear infinite; margin-bottom: 16px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="loading"><div class="spinner"></div><div>正在加载3D数字人...</div></div>
+<div id="canvas-container"></div>
+<div id="title-bar">国家博物馆 · 智慧导览</div>
+<div id="exhibit-info">当前展品：后母戊鼎</div>
+<div id="status-indicator"><div id="status-dot"></div><span id="status-text">就绪</span></div>
+<div id="ui-panel">
+  <div id="subtitle">点击「开始讲解」聆听数字人导览</div>
+  <div class="controls">
+    <button class="btn btn-primary" id="btn-start" onclick="startNarration()">开始讲解</button>
+    <button class="btn btn-secondary" id="btn-pause" onclick="togglePause()" disabled>暂停</button>
+    <button class="btn btn-secondary" id="btn-next" onclick="nextExhibit()">下一展品</button>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ========== 全局状态 ==========
+let scene, camera, renderer, clock;
+let headGroup, bodyGroup, leftArmGroup, rightArmGroup;
+let faceMesh, leftEyeMesh, rightEyeMesh, leftEyebrow, rightEyebrow;
+let mouthMesh, upperLipMesh, lowerLipMesh;
+let hairMeshes = [];
+let blinkTimer = 0, blinkState = 0;
+let isNarrating = false, isPaused = false;
+let currentViseme = 'rest';
+let targetViseme = 'rest';
+let expressionState = { smile: 0, targetSmile: 0, eyebrowRaise: 0, targetEyebrowRaise: 0 };
+let headSway = { x: 0, y: 0, time: 0 };
+let nodState = { active: false, progress: 0 };
+let gestureState = { leftHand: 0, rightHand: 0, targetLeft: 0, targetRight: 0 };
+let currentExhibitIndex = 0;
+let speechQueue = [];
+let currentSegmentIndex = 0;
+let animationId;
+
+// ========== 展品与讲解词 ==========
+const exhibits = [
+  {
+    name: '后母戊鼎',
+    info: '商代晚期 · 青铜器',
+    segments: [
+      { text: '您好，欢迎来到国家博物馆。我是您的智慧导览员，现在为您介绍这件国宝级文物——后母戊鼎。', type: 'greeting', expression: 'smile' },
+      { text: '后母戊鼎，又称司母戊鼎，是商代晚期的青铜礼器，距今已有三千多年的历史。它是目前已知的中国古代最重的青铜器，重量高达八百三十二点八四公斤。', type: 'info', expression: 'neutral' },
+      { text: '您看，鼎身呈长方形，口沿厚实，两侧立耳，下承四柱足。器身四面中心均为素面，周围饰以精美的兽面纹和夔龙纹，纹饰线条流畅有力，展现了商代工匠超凡的艺术造诣。', type: 'detail', expression: 'focused' },
+      { text: '特别值得一提的是，后母戊鼎的铸造工艺极为复杂。专家推测，铸造这样一件巨型青铜器，需要二三百人协同操作，从制模、翻范到合范浇铸，每一个环节都要求极高的技术水准。', type: 'story', expression: 'focused' },
+      { text: '鼎腹内壁铸有"后母戊"三字铭文，是商王为祭祀其母亲"戊"而作。这件青铜巨器不仅是权力与地位的象征，更承载着一位商王对母亲深切的追思与敬意。', type: 'story', expression: 'emotional' },
+      { text: '一九三九年，后母戊鼎在河南安阳武官村出土。当时正值抗战时期，村民为保护国宝，曾将其重新掩埋，直到抗战胜利后才再次面世。如今它作为镇馆之宝，静静伫立在这里，诉说着三千年的文明故事。', type: 'story', expression: 'emotional' },
+    ]
+  },
+  {
+    name: '四羊方尊',
+    info: '商代晚期 · 青铜器',
+    segments: [
+      { text: '接下来，请您移步这边，我们来看另一件商代青铜器的杰出代表——四羊方尊。', type: 'transition', expression: 'smile' },
+      { text: '四羊方尊是商代晚期的青铜酒器，也是现存商代青铜方尊中最大的一件。它的造型极为独特，将线雕、浮雕、圆雕融于一体，堪称青铜铸造的巅峰之作。', type: 'info', expression: 'neutral' },
+      { text: '您注意看尊的四角，各铸有一只卷角大羊，羊头与羊身从尊体伸出，造型栩栩如生。羊角弯曲有致，眼睛圆睁，就连羊毛的纹理都清晰可辨。', type: 'detail', expression: 'focused' },
+      { text: '尊的颈部饰有夔龙纹，肩部有四条龙蛇缠绕，四羊之间还各有一对夔龙首。整器纹饰繁复而不杂乱，层次分明，动静相宜，体现了商代审美的高度成熟。', type: 'detail', expression: 'focused' },
+      { text: '四羊方尊于一九三八年在湖南宁乡出土。有趣的是，"尊"在古代是盛酒的器具，而"羊"与"祥"相通，四羊方尊蕴含着吉祥如意的美好寓意。', type: 'story', expression: 'smile' },
+      { text: '这件国宝曾被侵华日军掠走，后辗转回归。它见证了我们民族的苦难与坚韧，如今安然陈列于此，向每一位来访者展示着中华文明的灿烂与不朽。', type: 'story', expression: 'emotional' },
+    ]
+  }
+];
+
+// ========== 口型映射 ==========
+const visemeMap = {
+  'rest':    { mouthOpen: 0, mouthWidth: 1, lipRound: 0 },
+  'a':       { mouthOpen: 0.85, mouthWidth: 0.9, lipRound: 0 },
+  'o':       { mouthOpen: 0.7, mouthWidth: 0.7, lipRound: 0.8 },
+  'e':       { mouthOpen: 0.45, mouthWidth: 0.95, lipRound: 0 },
+  'i':       { mouthOpen: 0.3, mouthWidth: 1.0, lipRound: 0 },
+  'u':       { mouthOpen: 0.35, mouthWidth: 0.6, lipRound: 0.9 },
+  'n':       { mouthOpen: 0.15, mouthWidth: 0.95, lipRound: 0 },
+  'm':       { mouthOpen: 0.05, mouthWidth: 0.95, lipRound: 0 },
+  'p':       { mouthOpen: 0.0, mouthWidth: 0.95, lipRound: 0 },
+  'f':       { mouthOpen: 0.2, mouthWidth: 0.9, lipRound: 0 },
+  'l':       { mouthOpen: 0.2, mouthWidth: 0.95, lipRound: 0 },
+  't':       { mouthOpen: 0.25, mouthWidth: 0.9, lipRound: 0 },
+  'k':       { mouthOpen: 0.35, mouthWidth: 0.85, lipRound: 0 },
+  's':       { mouthOpen: 0.18, mouthWidth: 0.92, lipRound: 0 },
+  'zh':      { mouthOpen: 0.22, mouthWidth: 0.85, lipRound: 0.1 },
+};
+
+// 汉语拼音到口型映射
+const pinyinToViseme = {
+  'a':'a','ai':'a','an':'a','ang':'a','ao':'a',
+  'ba':'p','bai':'a','ban':'n','bang':'a','bao':'a','bei':'e','ben':'n','beng':'n','bi':'i','bian':'n','biao':'a','bie':'e','bin':'n','bing':'n','bo':'o','bu':'u',
+  'ca':'a','cai':'a','can':'n','cang':'a','cao':'a','ce':'e','cen':'n','ceng':'n','cha':'a','chai':'a','chan':'n','chang':'a','chao':'a','che':'e','chen':'n','cheng':'n','chi':'i','chong':'o','chou':'o','chu':'u','chua':'a','chuai':'a','chuan':'n','chuang':'a','chui':'e','chun':'n','chuo':'o','ci':'i','cong':'o','cou':'o','cu':'u','cuan':'n','cui':'e','cun':'n','cuo':'o',
+  'da':'a','dai':'a','dan':'n','dang':'a','dao':'a','de':'e','dei':'e','den':'n','deng':'n','di':'i','dia':'a','dian':'n','diao':'a','die':'e','ding':'n','diu':'u','dong':'o','dou':'o','du':'u','duan':'n','dui':'e','dun':'n','duo':'o',
+  'e':'e','ei':'e','en':'n','eng':'n','er':'e',
+  'fa':'a','fan':'n','fang':'a','fei':'e','fen':'n','feng':'n','fo':'o','fou':'o','fu':'u',
+  'ga':'a','gai':'a','gan':'n','gang':'a','gao':'a','ge':'e','gei':'e','gen':'n','geng':'n','gong':'o','gou':'o','gu':'u','gua':'a','guai':'a','guan':'n','guang':'a','gui':'e','gun':'n','guo':'o',
+  'ha':'a','hai':'a','han':'n','hang':'a','hao':'a','he':'e','hei':'e','hen':'n','heng':'n','hong':'o','hou':'o','hu':'u','hua':'a','huai':'a','huan':'n','huang':'a','hui':'e','hun':'n','huo':'o',
+  'ji':'i','jia':'a','jian':'n','jiang':'a','jiao':'a','jie':'e','jin':'n','jing':'n','jiong':'o','jiu':'u','ju':'u','juan':'n','jue':'e','jun':'n',
+  'ka':'a','kai':'a','kan':'n','kang':'a','kao':'a','ke':'e','ken':'n','keng':'n','kong':'o','kou':'o','ku':'u','kua':'a','kuai':'a','kuan':'n','kuang':'a','kui':'e','kun':'n','kuo':'o',
+  'la':'a','lai':'a','lan':'n','lang':'a','lao':'a','le':'e','lei':'e','leng':'n','li':'i','lia':'a','lian':'n','liang':'a','liao':'a','lie':'e','lin':'n','ling':'n','liu':'u','lo':'o','long':'o','lou':'o','lu':'u','luan':'n','lun':'n','luo':'o',
+  'ma':'m','mai':'a','man':'n','mang':'a','mao':'a','me':'e','mei':'e','men':'n','meng':'n','mi':'i','mian':'n','miao':'a','mie':'e','min':'n','ming':'n','miu':'u','mo':'o','mou':'o','mu':'u',
+  'na':'n','nai':'a','nan':'n','nang':'a','nao':'a','ne':'e','nei':'e','nen':'n','neng':'n','ni':'i','nian':'n','niang':'a','niao':'a','nie':'e','nin':'n','ning':'n','niu':'u','nong':'o','nou':'o','nu':'u','nuan':'n','nuo':'o',
+  'o':'o','ou':'o',
+  'pa':'p','pai':'a','pan':'n','pang':'a','pao':'a','pei':'e','pen':'n','peng':'n','pi':'i','pian':'n','piao':'a','pie':'e','pin':'n','ping':'n','po':'o','pou':'o','pu':'u',
+  'qi':'i','qia':'a','qian':'n','qiang':'a','qiao':'a','qie':'e','qin':'n','qing':'n','qiong':'o','qiu':'u','qu':'u','quan':'n','que':'e','qun':'n',
+  'ran':'n','rang':'a','rao':'a','re':'e','ren':'n','reng':'n','ri':'i','rong':'o','rou':'o','ru':'u','ruan':'n','rui':'e','run':'n','ruo':'o',
+  'sa':'a','sai':'a','san':'n','sang':'a','sao':'a','se':'e','sen':'n','seng':'n','sha':'a','shai':'a','shan':'n','shang':'a','shao':'a','she':'e','shei':'e','shen':'n','sheng':'n','shi':'i','shou':'o','shu':'u','shua':'a','shuai':'a','shuan':'n','shuang':'a','shui':'e','shun':'n','shuo':'o',
+  'si':'i','song':'o','sou':'o','su':'u','suan':'n','sui':'e','sun':'n','suo':'o',
+  'ta':'t','tai':'a','tan':'n','tang':'a','tao':'a','te':'e','teng':'n','ti':'i','tian':'n','tiao':'a','tie':'e','ting':'n','tong':'o','tou':'o','tu':'u','tuan':'n','tui':'e','tun':'n','tuo':'o',
+  'wa':'a','wai':'a','wan':'n','wang':'a','wei':'e','wen':'n','weng':'n','wo':'o','wu':'u',
+  'xi':'i','xia':'a','xian':'n','xiang':'a','xiao':'a','xie':'e','xin':'n','xing':'n','xiong':'o','xiu':'u','xu':'u','xuan':'n','xue':'e','xun':'n',
+  'ya':'a','yan':'n','yang':'a','yao':'a','ye':'e','yi':'i','yin':'n','ying':'n','yo':'o','yong':'o','you':'u','yu':'u','yuan':'n','yue':'e','yun':'n',
+  'za':'a','zai':'a','zan':'n','zang':'a','zao':'a','ze':'e','zei':'e','zen':'n','zeng':'n','zha':'a','zhai':'a','zhan':'n','zhang':'a','zhao':'a','zhe':'e','zhei':'e','zhen':'n','zheng':'n','zhi':'i','zhong':'o','zhou':'o','zhu':'u','zhua':'a','zhuai':'a','zhuan':'n','zhuang':'a','zhui':'e','zhun':'n','zhuo':'o',
+  'zi':'i','zong':'o','zou':'o','zu':'u','zuan':'n','zui':'e','zun':'n','zuo':'o',
+};
+
+// ========== 初始化场景 ==========
+function initScene() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1a1a2e);
+  scene.fog = new THREE.Fog(0x1a1a2e, 4, 12);
+
+  camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 100);
+  camera.position.set(0, 0.3, 2.8);
+  camera.lookAt(0, 0.2, 0);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.2;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+  clock = new THREE.Clock();
+
+  // 环境光
+  const ambientLight = new THREE.AmbientLight(0xfff0e6, 0.5);
+  scene.add(ambientLight);
+
+  // 主光源 - 模拟博物馆展灯
+  const mainLight = new THREE.DirectionalLight(0xfff5e0, 1.2);
+  mainLight.position.set(2, 3, 3);
+  mainLight.castShadow = true;
+  mainLight.shadow.mapSize.set(1024, 1024);
+  scene.add(mainLight);
+
+  // 补光
+  const fillLight = new THREE.DirectionalLight(0xe0e8ff, 0.4);
+  fillLight.position.set(-2, 1, 2);
+  scene.add(fillLight);
+
+  // 背光/轮廓光
+  const rimLight = new THREE.DirectionalLight(0xd0c0ff, 0.5);
+  rimLight.position.set(0, 2, -3);
+  scene.add(rimLight);
+
+  // 底部柔光
+  const bottomLight = new THREE.PointLight(0xffe8d0, 0.3, 5);
+  bottomLight.position.set(0, -1, 1);
+  scene.add(bottomLight);
+
+  // 背景装饰
+  createBackground();
+
+  window.addEventListener('resize', onWindowResize);
+}
+
+function createBackground() {
+  // 展台底座
+  const pedestalGeo = new THREE.CylinderGeometry(0.6, 0.7, 0.08, 32);
+  const pedestalMat = new THREE.MeshStandardMaterial({ color: 0x2a2a3e, roughness: 0.3, metalness: 0.1 });
+  const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
+  pedestal.position.y = -0.8;
+  pedestal.receiveShadow = true;
+  scene.add(pedestal);
+
+  // 地面
+  const floorGeo = new THREE.PlaneGeometry(20, 20);
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x1e1e32, roughness: 0.8 });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.84;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  // 背景墙面
+  const wallGeo = new THREE.PlaneGeometry(8, 6);
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x22223a, roughness: 0.9 });
+  const wall = new THREE.Mesh(wallGeo, wallMat);
+  wall.position.set(0, 2, -4);
+  scene.add(wall);
+
+  // 展柜玻璃效果（两侧）
+  for (let side of [-1, 1]) {
+    const glassGeo = new THREE.PlaneGeometry(0.02, 1.5);
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xaaccff, transparent: true, opacity: 0.08,
+      roughness: 0, metalness: 0, transmission: 0.9
+    });
+    const glass = new THREE.Mesh(glassGeo, glassMat);
+    glass.position.set(side * 1.2, -0.05, -0.5);
+    glass.rotation.y = side * 0.1;
+    scene.add(glass);
+  }
+}
+
+// ========== 创建数字人角色 ==========
+function createCharacter() {
+  const characterGroup = new THREE.Group();
+  characterGroup.position.y = -0.2;
+
+  // 头部组
+  headGroup = new THREE.Group();
+  headGroup.position.y = 0.72;
+  characterGroup.add(headGroup);
+
+  // 身体组
+  bodyGroup = new THREE.Group();
+  characterGroup.add(bodyGroup);
+
+  createBody();
+  createHead();
+  createHair();
+  createOutfit();
+
+  scene.add(characterGroup);
+}
+
+// ---- 皮肤材质 ----
+function createSkinMaterial() {
+  return new THREE.MeshPhysicalMaterial({
+    color: 0xf5c5a3,
+    roughness: 0.55,
+    metalness: 0.0,
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.8,
+    sheen: 0.3,
+    sheenRoughness: 0.6,
+    sheenColor: new THREE.Color(0xffc8a0),
+  });
+}
+
+function createFaceMaterial() {
+  return new THREE.MeshPhysicalMaterial({
+    color: 0xf8ccb0,
+    roughness: 0.5,
+    metalness: 0.0,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.7,
+    sheen: 0.4,
+    sheenRoughness: 0.5,
+    sheenColor: new THREE.Color(0xffd0a8),
+  });
+}
+
+// ---- 身体 ----
+function createBody() {
+  const skinMat = createSkinMaterial();
+
+  // 脖子
+  const neckGeo = new THREE.CylinderGeometry(0.065, 0.08, 0.15, 16);
+  const neck = new THREE.Mesh(neckGeo, skinMat);
+  neck.position.y = 0.58;
+  bodyGroup.add(neck);
+
+  // 上身（躯干）
+  const torsoGeo = new THREE.CylinderGeometry(0.16, 0.14, 0.35, 16);
+  const torso = new THREE.Mesh(torsoGeo, skinMat);
+  torso.position.y = 0.34;
+  bodyGroup.add(torso);
+
+  // 肩膀
+  for (let side of [-1, 1]) {
+    const shoulderGeo = new THREE.SphereGeometry(0.065, 16, 16);
+    const shoulder = new THREE.Mesh(shoulderGeo, skinMat);
+    shoulder.position.set(side * 0.22, 0.5, 0);
+    shoulder.scale.set(1, 0.8, 0.8);
+    bodyGroup.add(shoulder);
+  }
+
+  // 左臂
+  leftArmGroup = new THREE.Group();
+  leftArmGroup.position.set(-0.22, 0.5, 0);
+  const leftUpperArmGeo = new THREE.CylinderGeometry(0.04, 0.035, 0.25, 12);
+  const leftUpperArm = new THREE.Mesh(leftUpperArmGeo, skinMat);
+  leftUpperArm.position.y = -0.14;
+  leftArmGroup.add(leftUpperArm);
+
+  const leftForearmGeo = new THREE.CylinderGeometry(0.035, 0.028, 0.22, 12);
+  const leftForearm = new THREE.Mesh(leftForearmGeo, skinMat);
+  leftForearm.position.y = -0.36;
+  leftArmGroup.add(leftForearm);
+
+  // 左手
+  const leftHandGeo = new THREE.SphereGeometry(0.032, 12, 12);
+  const leftHand = new THREE.Mesh(leftHandGeo, skinMat);
+  leftHand.position.y = -0.5;
+  leftHand.scale.set(0.9, 1.2, 0.6);
+  leftArmGroup.add(leftHand);
+
+  leftArmGroup.rotation.z = 0.15;
+  bodyGroup.add(leftArmGroup);
+
+  // 右臂
+  rightArmGroup = new THREE.Group();
+  rightArmGroup.position.set(0.22, 0.5, 0);
+  const rightUpperArmGeo = new THREE.CylinderGeometry(0.04, 0.035, 0.25, 12);
+  const rightUpperArm = new THREE.Mesh(rightUpperArmGeo, skinMat);
+  rightUpperArm.position.y = -0.14;
+  rightArmGroup.add(rightUpperArm);
+
+  const rightForearmGeo = new THREE.CylinderGeometry(0.035, 0.028, 0.22, 12);
+  const rightForearm = new THREE.Mesh(rightForearmGeo, skinMat);
+  rightForearm.position.y = -0.36;
+  rightArmGroup.add(rightForearm);
+
+  // 右手
+  const rightHandGeo = new THREE.SphereGeometry(0.032, 12, 12);
+  const rightHand = new THREE.Mesh(rightHandGeo, skinMat);
+  rightHand.position.y = -0.5;
+  rightHand.scale.set(0.9, 1.2, 0.6);
+  rightArmGroup.add(rightHand);
+
+  rightArmGroup.rotation.z = -0.15;
+  bodyGroup.add(rightArmGroup);
+}
+
+// ---- 头部 ----
+function createHead() {
+  const faceMat = createFaceMaterial();
+  const skinMat = createSkinMaterial();
+
+  // 头部主体 - 椭球
+  const headGeo = new THREE.SphereGeometry(0.145, 32, 32);
+  faceMesh = new THREE.Mesh(headGeo, faceMat);
+  faceMesh.scale.set(1, 1.1, 0.95);
+  headGroup.add(faceMesh);
+
+  // 下巴
+  const chinGeo = new THREE.SphereGeometry(0.08, 16, 16);
+  const chin = new THREE.Mesh(chinGeo, faceMat);
+  chin.position.set(0, -0.1, 0.06);
+  chin.scale.set(1.2, 0.6, 0.7);
+  headGroup.add(chin);
+
+  // 颧骨区域
+  for (let side of [-1, 1]) {
+    const cheekGeo = new THREE.SphereGeometry(0.055, 16, 16);
+    const cheek = new THREE.Mesh(cheekGeo, faceMat);
+    cheek.position.set(side * 0.09, -0.02, 0.07);
+    cheek.scale.set(0.8, 0.7, 0.5);
+    headGroup.add(cheek);
+  }
+
+  // 鼻子
+  const noseBridgeGeo = new THREE.CylinderGeometry(0.012, 0.015, 0.06, 8);
+  const noseBridge = new THREE.Mesh(noseBridgeGeo, faceMat);
+  noseBridge.position.set(0, 0.0, 0.13);
+  noseBridge.rotation.x = Math.PI * 0.1;
+  headGroup.add(noseBridge);
+
+  const noseTipGeo = new THREE.SphereGeometry(0.018, 12, 12);
+  const noseTip = new THREE.Mesh(noseTipGeo, faceMat);
+  noseTip.position.set(0, -0.02, 0.14);
+  noseTip.scale.set(1, 0.8, 0.9);
+  headGroup.add(noseTip);
+
+  // 鼻翼
+  for (let side of [-1, 1]) {
+    const nostrilGeo = new THREE.SphereGeometry(0.01, 8, 8);
+    const nostril = new THREE.Mesh(nostrilGeo, faceMat);
+    nostril.position.set(side * 0.018, -0.025, 0.135);
+    headGroup.add(nostril);
+  }
+
+  // 眼睛
+  createEyes();
+
+  // 眉毛
+  createEyebrows();
+
+  // 嘴巴
+  createMouth();
+
+  // 耳朵
+  for (let side of [-1, 1]) {
+    const earGeo = new THREE.SphereGeometry(0.03, 12, 12);
+    const ear = new THREE.Mesh(earGeo, skinMat);
+    ear.position.set(side * 0.14, 0.02, -0.01);
+    ear.scale.set(0.4, 0.8, 0.6);
+    headGroup.add(ear);
+
+    // 耳廓细节
+    const innerEarGeo = new THREE.SphereGeometry(0.018, 8, 8);
+    const innerEarMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf0b898, roughness: 0.6, metalness: 0,
+    });
+    const innerEar = new THREE.Mesh(innerEarGeo, innerEarMat);
+    innerEar.position.set(side * 0.145, 0.02, 0.0);
+    innerEar.scale.set(0.3, 0.6, 0.4);
+    headGroup.add(innerEar);
+  }
+}
+
+function createEyes() {
+  for (let side of [-1, 1]) {
+    // 眼白
+    const eyeWhiteGeo = new THREE.SphereGeometry(0.028, 20, 20);
+    const eyeWhiteMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff, roughness: 0.15, metalness: 0,
+      clearcoat: 0.8, clearcoatRoughness: 0.1,
+    });
+    const eyeWhite = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
+    eyeWhite.position.set(side * 0.052, 0.03, 0.115);
+    eyeWhite.scale.set(1.1, 0.75, 0.6);
+    headGroup.add(eyeWhite);
+
+    // 虹膜
+    const irisGeo = new THREE.SphereGeometry(0.016, 16, 16);
+    const irisMat = new THREE.MeshPhysicalMaterial({
+      color: 0x3a2214, roughness: 0.2, metalness: 0.1,
+    });
+    const iris = new THREE.Mesh(irisGeo, irisMat);
+    iris.position.set(side * 0.052, 0.03, 0.132);
+    iris.scale.set(1, 0.75, 0.3);
+    headGroup.add(iris);
+
+    // 瞳孔
+    const pupilGeo = new THREE.SphereGeometry(0.008, 12, 12);
+    const pupilMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a });
+    const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+    pupil.position.set(side * 0.052, 0.03, 0.138);
+    pupil.scale.set(1, 0.75, 0.3);
+    headGroup.add(pupil);
+
+    // 高光
+    const highlightGeo = new THREE.SphereGeometry(0.004, 8, 8);
+    const highlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const highlight = new THREE.Mesh(highlightGeo, highlightMat);
+    highlight.position.set(side * 0.052 + 0.005, 0.036, 0.142);
+    headGroup.add(highlight);
+
+    // 上眼睑
+    const eyelidGeo = new THREE.SphereGeometry(0.03, 16, 16, 0, Math.PI * 2, 0, Math.PI * 0.4);
+    const eyelidMat = createSkinMaterial();
+    const eyelid = new THREE.Mesh(eyelidGeo, eyelidMat);
+    eyelid.position.set(side * 0.052, 0.035, 0.112);
+    eyelid.scale.set(1.1, 0.7, 0.5);
+    eyelid.rotation.x = -0.3;
+    headGroup.add(eyelid);
+
+    // 保存眼睛引用用于眨眼动画
+    if (side === -1) leftEyeMesh = eyelid;
+    else rightEyeMesh = eyelid;
+  }
+}
+
+function createEyebrows() {
+  const browMat = new THREE.MeshStandardMaterial({
+    color: 0x2a1a0a, roughness: 0.8, metalness: 0,
+  });
+
+  for (let side of [-1, 1]) {
+    // 用多个小球组成自然的眉毛形状
+    const browGroup = new THREE.Group();
+    const positions = [
+      { x: 0, y: 0, z: 0, s: 0.8 },
+      { x: side * 0.008, y: 0.002, z: 0.001, s: 1 },
+      { x: side * 0.016, y: 0.003, z: 0.001, s: 0.95 },
+      { x: side * 0.024, y: 0.002, z: 0, s: 0.85 },
+      { x: -side * 0.006, y: -0.001, z: 0, s: 0.7 },
+    ];
+
+    positions.forEach(p => {
+      const segGeo = new THREE.SphereGeometry(0.006, 8, 8);
+      const seg = new THREE.Mesh(segGeo, browMat);
+      seg.position.set(p.x, p.y, p.z);
+      seg.scale.set(p.s * 1.8, p.s * 0.6, p.s * 0.5);
+      browGroup.add(seg);
+    });
+
+    browGroup.position.set(side * 0.052, 0.065, 0.115);
+    headGroup.add(browGroup);
+
+    if (side === -1) leftEyebrow = browGroup;
+    else rightEyebrow = browGroup;
+  }
+}
+
+function createMouth() {
+  const lipMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd4706a,
+    roughness: 0.35,
+    metalness: 0.0,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.4,
+    sheen: 0.5,
+    sheenRoughness: 0.3,
+    sheenColor: new THREE.Color(0xff8888),
+  });
+
+  // 嘴巴整体组
+  mouthMesh = new THREE.Group();
+  mouthMesh.position.set(0, -0.055, 0.12);
+  headGroup.add(mouthMesh);
+
+  // 上唇
+  upperLipMesh = new THREE.Group();
+  const upperLipGeo = new THREE.SphereGeometry(0.025, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  const upperLip = new THREE.Mesh(upperLipGeo, lipMat);
+  upperLip.scale.set(1.4, 0.4, 0.6);
+  upperLip.position.y = 0.003;
+  upperLipMesh.add(upperLip);
+
+  // 唇峰（Cupid's bow）
+  const cupidGeo = new THREE.SphereGeometry(0.008, 8, 8);
+  const cupid = new THREE.Mesh(cupidGeo, lipMat);
+  cupid.position.set(0, 0.008, 0.006);
+  cupid.scale.set(1.5, 0.5, 0.5);
+  upperLipMesh.add(cupid);
+
+  mouthMesh.add(upperLipMesh);
+
+  // 下唇
+  lowerLipMesh = new THREE.Group();
+  const lowerLipGeo = new THREE.SphereGeometry(0.025, 16, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5);
+  const lowerLip = new THREE.Mesh(lowerLipGeo, lipMat);
+  lowerLip.scale.set(1.3, 0.35, 0.55);
+  lowerLip.position.y = -0.003;
+  lowerLipMesh.add(lowerLip);
+  mouthMesh.add(lowerLipMesh);
+
+  // 嘴角
+  for (let side of [-1, 1]) {
+    const cornerGeo = new THREE.SphereGeometry(0.006, 8, 8);
+    const corner = new THREE.Mesh(cornerGeo, lipMat);
+    corner.position.set(side * 0.032, 0, 0);
+    corner.scale.set(0.6, 0.8, 0.5);
+    mouthMesh.add(corner);
+  }
+}
+
+// ---- 头发 ----
+function createHair() {
+  const hairMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1a0e08,
+    roughness: 0.45,
+    metalness: 0.05,
+    sheen: 0.8,
+    sheenRoughness: 0.3,
+    sheenColor: new THREE.Color(0x4a3020),
+    clearcoat: 0.1,
+    clearcoatRoughness: 0.6,
+  });
+
+  // 头顶基础
+  const topHairGeo = new THREE.SphereGeometry(0.155, 32, 32);
+  const topHair = new THREE.Mesh(topHairGeo, hairMat);
+  topHair.position.set(0, 0.04, -0.01);
+  topHair.scale.set(1.02, 0.95, 1.0);
+  headGroup.add(topHair);
+  hairMeshes.push(topHair);
+
+  // 后面的头发 - 长发
+  const backHairGeo = new THREE.CylinderGeometry(0.14, 0.06, 0.5, 16, 8);
+  const backHair = new THREE.Mesh(backHairGeo, hairMat);
+  backHair.position.set(0, -0.25, -0.08);
+  backHair.scale.set(1.1, 1, 0.85);
+  headGroup.add(backHair);
+  hairMeshes.push(backHair);
+
+  // 刘海
+  const bangsGeo = new THREE.SphereGeometry(0.15, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.35);
+  const bangs = new THREE.Mesh(bangsGeo, hairMat);
+  bangs.position.set(0, 0.05, 0.02);
+  bangs.scale.set(1.04, 0.9, 1.05);
+  headGroup.add(bangs);
+  hairMeshes.push(bangs);
+
+  // 侧发
+  for (let side of [-1, 1]) {
+    const sideHairGeo = new THREE.CylinderGeometry(0.04, 0.025, 0.35, 8);
+    const sideHair = new THREE.Mesh(sideHairGeo, hairMat);
+    sideHair.position.set(side * 0.12, -0.1, 0.04);
+    sideHair.rotation.z = side * 0.15;
+    sideHair.scale.set(1, 1, 0.7);
+    headGroup.add(sideHair);
+    hairMeshes.push(sideHair);
+  }
+
+  // 发髻
+  const bunGeo = new THREE.SphereGeometry(0.07, 16, 16);
+  const bun = new THREE.Mesh(bunGeo, hairMat);
+  bun.position.set(0, 0.17, -0.06);
+  headGroup.add(bun);
+  hairMeshes.push(bun);
+
+  // 发饰
+  const pinGeo = new THREE.CylinderGeometry(0.003, 0.003, 0.12, 6);
+  const pinMat = new THREE.MeshStandardMaterial({ color: 0xc4a35a, metalness: 0.8, roughness: 0.2 });
+  const pin = new THREE.Mesh(pinGeo, pinMat);
+  pin.position.set(0.03, 0.17, -0.06);
+  pin.rotation.z = Math.PI * 0.4;
+  headGroup.add(pin);
+
+  // 发饰珠子
+  const beadGeo = new THREE.SphereGeometry(0.008, 8, 8);
+  const beadMat = new THREE.MeshPhysicalMaterial({ color: 0xff4444, roughness: 0.2, metalness: 0.1, clearcoat: 0.8 });
+  const bead = new THREE.Mesh(beadGeo, beadMat);
+  bead.position.set(-0.02, 0.18, -0.06);
+  headGroup.add(bead);
+}
+
+// ---- 服饰 ----
+function createOutfit() {
+  // 内衬白衬衫
+  const shirtMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf5f5f0,
+    roughness: 0.6,
+    metalness: 0,
+    sheen: 0.1,
+    sheenColor: new THREE.Color(0xffffff),
+  });
+
+  const shirtGeo = new THREE.CylinderGeometry(0.155, 0.135, 0.33, 16);
+  const shirt = new THREE.Mesh(shirtGeo, shirtMat);
+  shirt.position.y = 0.33;
+  bodyGroup.add(shirt);
+
+  // 领口
+  const collarGeo = new THREE.TorusGeometry(0.06, 0.012, 8, 16, Math.PI * 2);
+  const collarMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf0f0eb, roughness: 0.5, metalness: 0,
+  });
+  const collar = new THREE.Mesh(collarGeo, collarMat);
+  collar.position.set(0, 0.5, 0.02);
+  collar.rotation.x = Math.PI * 0.5;
+  collar.scale.set(1, 1, 0.5);
+  bodyGroup.add(collar);
+
+  // 西装外套
+  const blazerMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1a1a3e,
+    roughness: 0.7,
+    metalness: 0.02,
+    sheen: 0.2,
+    sheenColor: new THREE.Color(0x3030aa),
+  });
+
+  // 外套主体
+  const blazerGeo = new THREE.CylinderGeometry(0.175, 0.15, 0.35, 16);
+  const blazer = new THREE.Mesh(blazerGeo, blazerMat);
+  blazer.position.y = 0.33;
+  blazer.scale.set(1.05, 1.01, 1.05);
+  bodyGroup.add(blazer);
+
+  // 外套翻领
+  for (let side of [-1, 1]) {
+    const lapelGeo = new THREE.BoxGeometry(0.05, 0.1, 0.02);
+    const lapel = new THREE.Mesh(lapelGeo, blazerMat);
+    lapel.position.set(side * 0.055, 0.48, 0.08);
+    lapel.rotation.z = side * 0.3;
+    bodyGroup.add(lapel);
+  }
+
+  // 袖子
+  for (let side of [-1, 1]) {
+    const sleeveGeo = new THREE.CylinderGeometry(0.045, 0.04, 0.26, 12);
+    const sleeve = new THREE.Mesh(sleeveGeo, blazerMat);
+    sleeve.position.set(side * 0.22, -0.14, 0);
+    sleeve.rotation.z = side * 0.15;
+    bodyGroup.add(sleeve);
+  }
+
+  // 胸牌
+  const badgeGeo = new THREE.BoxGeometry(0.04, 0.025, 0.005);
+  const badgeMat = new THREE.MeshStandardMaterial({ color: 0xc4a35a, metalness: 0.6, roughness: 0.3 });
+  const badge = new THREE.Mesh(badgeGeo, badgeMat);
+  badge.position.set(-0.06, 0.42, 0.12);
+  bodyGroup.add(badge);
+
+  // 下裙
+  const skirtMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1a1a3e,
+    roughness: 0.65,
+    metalness: 0.02,
+    sheen: 0.15,
+    sheenColor: new THREE.Color(0x3030aa),
+  });
+
+  const skirtGeo = new THREE.CylinderGeometry(0.14, 0.18, 0.3, 16);
+  const skirt = new THREE.Mesh(skirtGeo, skirtMat);
+  skirt.position.y = 0.02;
+  bodyGroup.add(skirt);
+
+  // 丝巾装饰
+  const scarfMat = new THREE.MeshPhysicalMaterial({
+    color: 0x8b1a1a,
+    roughness: 0.5,
+    metalness: 0,
+    sheen: 0.4,
+    sheenColor: new THREE.Color(0xcc3333),
+  });
+  const scarfGeo = new THREE.TorusGeometry(0.065, 0.015, 8, 16);
+  const scarf = new THREE.Mesh(scarfGeo, scarfMat);
+  scarf.position.set(0, 0.5, 0.03);
+  scarf.rotation.x = Math.PI * 0.5;
+  scarf.scale.set(1, 1, 0.4);
+  bodyGroup.add(scarf);
+
+  // 丝巾结
+  const knotGeo = new THREE.SphereGeometry(0.015, 8, 8);
+  const knot = new THREE.Mesh(knotGeo, scarfMat);
+  knot.position.set(0.04, 0.48, 0.06);
+  bodyGroup.add(knot);
+}
+
+// ========== 动画系统 ==========
+
+// ---- 眨眼 ----
+function updateBlink(dt) {
+  blinkTimer += dt;
+  const blinkInterval = 3 + Math.random() * 2; // 3-5秒眨一次
+
+  if (blinkTimer > blinkInterval) {
+    blinkTimer = 0;
+    blinkState = 1;
+  }
+
+  if (blinkState > 0) {
+    blinkState -= dt * 8;
+    if (blinkState < 0) blinkState = 0;
+  }
+
+  const openness = 1 - Math.pow(Math.sin(blinkState * Math.PI), 0.5);
+  if (leftEyeMesh) leftEyeMesh.scale.y = 0.7 * openness + 0.01;
+  if (rightEyeMesh) rightEyeMesh.scale.y = 0.7 * openness + 0.01;
+}
+
+// ---- 口型动画 ----
+let currentMouthState = { open: 0, width: 1, round: 0 };
+let targetMouthState = { open: 0, width: 1, round: 0 };
+
+function updateMouthAnimation(dt) {
+  const lerpSpeed = 12;
+  currentMouthState.open += (targetMouthState.open - currentMouthState.open) * lerpSpeed * dt;
+  currentMouthState.width += (targetMouthState.width - currentMouthState.width) * lerpSpeed * dt;
+  currentMouthState.round += (targetMouthState.round - currentMouthState.round) * lerpSpeed * dt;
+
+  if (upperLipMesh && lowerLipMesh) {
+    // 上唇微动
+    upperLipMesh.position.y = 0.003 + currentMouthState.open * 0.01;
+    upperLipMesh.scale.set(
+      1 + (1 - currentMouthState.width) * 0.15,
+      1 + currentMouthState.open * 0.3,
+      1 + currentMouthState.round * 0.2
+    );
+
+    // 下唇开合
+    lowerLipMesh.position.y = -0.003 - currentMouthState.open * 0.02;
+    lowerLipMesh.scale.set(
+      1 + (1 - currentMouthState.width) * 0.1,
+      1 + currentMouthState.open * 0.5,
+      1 + currentMouthState.round * 0.3
+    );
+  }
+}
+
+function setViseme(viseme) {
+  const v = visemeMap[viseme] || visemeMap['rest'];
+  targetMouthState.open = v.mouthOpen;
+  targetMouthState.width = v.mouthWidth;
+  targetMouthState.round = v.lipRound;
+}
+
+// ---- 表情动画 ----
+function updateExpression(dt) {
+  const speed = 5;
+  expressionState.smile += (expressionState.targetSmile - expressionState.smile) * speed * dt;
+  expressionState.eyebrowRaise += (expressionState.targetEyebrowRaise - expressionState.eyebrowRaise) * speed * dt;
+
+  // 微笑影响嘴角
+  if (mouthMesh) {
+    // 嘴角上扬
+    mouthMesh.children.forEach((child, i) => {
+      if (i >= 2) { // 嘴角
+        child.position.y = (expressionState.smile > 0 ? expressionState.smile * 0.005 : 0);
+      }
+    });
+  }
+
+  // 眉毛
+  if (leftEyebrow) leftEyebrow.position.y = 0.065 + expressionState.eyebrowRaise * 0.012;
+  if (rightEyebrow) rightEyebrow.position.y = 0.065 + expressionState.eyebrowRaise * 0.012;
+}
+
+function setExpression(type) {
+  switch (type) {
+    case 'smile':
+      expressionState.targetSmile = 0.7;
+      expressionState.targetEyebrowRaise = 0;
+      break;
+    case 'focused':
+      expressionState.targetSmile = 0.2;
+      expressionState.targetEyebrowRaise = 0.5;
+      break;
+    case 'emotional':
+      expressionState.targetSmile = 0.3;
+      expressionState.targetEyebrowRaise = 0.6;
+      break;
+    case 'neutral':
+      expressionState.targetSmile = 0.15;
+      expressionState.targetEyebrowRaise = 0;
+      break;
+    default:
+      expressionState.targetSmile = 0.1;
+      expressionState.targetEyebrowRaise = 0;
+  }
+}
+
+// ---- 头部运动 ----
+function updateHeadMotion(dt) {
+  headSway.time += dt;
+
+  // 自然头部晃动
+  const swayX = Math.sin(headSway.time * 0.7) * 0.02;
+  const swayY = Math.sin(headSway.time * 0.5) * 0.015;
+
+  // 讲解时头部更活跃
+  const narrationBoost = isNarrating ? 1.5 : 1;
+
+  if (headGroup) {
+    headGroup.rotation.x = swayX * narrationBoost;
+    headGroup.rotation.y = swayY * narrationBoost;
+  }
+
+  // 点头动画
+  if (nodState.active) {
+    nodState.progress += dt * 3;
+    if (nodState.progress >= 1) {
+      nodState.active = false;
+      nodState.progress = 0;
+    } else {
+      const nodAngle = Math.sin(nodState.progress * Math.PI) * 0.08;
+      headGroup.rotation.x += nodAngle;
+    }
+  }
+}
+
+// ---- 手势动画 ----
+function updateGestures(dt) {
+  const speed = 4;
+  gestureState.leftHand += (gestureState.targetLeft - gestureState.leftHand) * speed * dt;
+  gestureState.rightHand += (gestureState.targetRight - gestureState.rightHand) * speed * dt;
+
+  if (leftArmGroup) {
+    leftArmGroup.rotation.z = 0.15 + gestureState.leftHand * 0.4;
+    leftArmGroup.rotation.x = -gestureState.leftHand * 0.3;
+  }
+  if (rightArmGroup) {
+    rightArmGroup.rotation.z = -0.15 - gestureState.rightHand * 0.4;
+    rightArmGroup.rotation.x = -gestureState.rightHand * 0.3;
+  }
+}
+
+// ========== 语音与口型同步 ==========
+let currentUtterance = null;
+let visemeInterval = null;
+let speechCharIndex = 0;
+let currentText = '';
+
+// 简单的汉字到拼音映射（常用字）
+const charToPinyin = {
+  '您':'nin','好':'hao','欢':'huan','迎':'ying','来':'lai','到':'dao','国':'guo','家':'jia','博':'bo','物':'wu','馆':'guan',
+  '我':'wo','是':'shi','您':'nin','的':'de','智':'zhi','慧':'hui','导':'dao','览':'lan','员':'yuan','现':'xian','在':'zai',
+  '为':'wei','介':'jie','绍':'shao','这':'zhe','件':'jian','文':'wen','化':'hua','后':'hou','母':'mu','戊':'wu','鼎':'ding',
+  '又':'you','称':'cheng','司':'si','商':'shang','代':'dai','晚':'wan','期':'qi','青':'qing','铜':'tong','礼':'li','器':'qi',
+  '距':'ju','今':'jin','已':'yi','有':'you','三':'san','千':'qian','多':'duo','年':'nian','历':'li','史':'shi',
+  '它':'ta','目':'mu','前':'qian','知':'zhi','中':'zhong','最':'zui','重':'zhong','高':'gao','达':'da','八':'ba','百':'bai',
+  '二':'er','十':'shi','四':'si','点':'dian','公':'gong','斤':'jin','请':'qing','看':'kan','身':'shen','呈':'cheng','长':'chang',
+  '方':'fang','形':'xing','口':'kou','沿':'yan','厚':'hou','实':'shi','两':'liang','侧':'ce','立':'li','耳':'er',
+  '下':'xia','承':'cheng','柱':'zhu','足':'zu','面':'mian','周':'zhou','围':'wei','饰':'shi','以':'yi','精':'jing','美':'mei',
+  '兽':'shou','纹':'wen','和':'he','夔':'kui','龙':'long','线':'xian','条':'tiao','流':'liu','畅':'chang','力':'li',
+  '展':'zhan','了':'le','工':'gong','匠':'jiang','超':'chao','凡':'fan','艺':'yi','术':'shu','造':'zao','诣':'yi',
+  '别':'bie','提':'ti','铸':'zhu','工':'gong','艺':'yi','极':'ji','其':'qi','复':'fu','杂':'za','专':'zhuan',
+  '推':'tui','测':'ce','需':'xu','要':'yao','人':'ren','协':'xie','同':'tong','操':'cao','作':'zuo','从':'cong',
+  '制':'zhi','模':'mo','翻':'fan','范':'fan','合':'he','浇':'jiao','铸':'zhu','每':'mei','一':'yi','个':'ge',
+  '环':'huan','节':'jie','都':'dou','求':'qiu','技':'ji','水':'shui','准':'zhun','腹':'fu','内':'nei','壁':'bi',
+  '铭':'ming','文':'wen','王':'wang','祭':'ji','祀':'si','亲':'qin','深':'shen','切':'qie','追':'zhui','思':'si',
+  '敬':'jing','意':'yi','不':'bu','仅':'jin','权':'quan','力':'li','地':'di','位':'wei','象':'xiang','征':'zheng',
+  '更':'geng','承':'cheng','载':'zai','着':'zhe','一':'yi','位':'wei','九':'jiu','三':'san','八':'ba','年':'nian',
+  '河':'he','南':'nan','安':'an','阳':'yang','武':'wu','官':'guan','村':'cun','出':'chu','土':'tu','当':'dang',
+  '时':'shi','正':'zheng','抗':'kang','战':'zhan','村':'cun','民':'min','保':'bao','护':'hu','曾':'ceng',
+  '将':'jiang','重':'zhong','新':'xin','掩':'yan','埋':'mai','直':'zhi','胜':'sheng','利':'li','才':'cai','再':'zai',
+  '次':'ci','世':'shi','如':'ru','今':'jin','镇':'zhen','静':'jing','伫':'zhu','立':'li','诉':'su','说':'shuo',
+  '接':'jie','下':'xia','请':'qing','移':'yi','步':'bu','边':'bian','另':'ling','杰':'jie','出':'chu',
+  '代':'dai','表':'biao','四':'si','羊':'yang','尊':'zun','酒':'jiu','也':'ye','存':'cun','大':'da',
+  '造':'zao','型':'xing','独':'du','将':'jiang','雕':'diao','浮':'fu','融':'rong','于':'yu','堪':'kan',
+  '峰':'feng','注':'zhu','意':'yi','角':'jiao','各':'ge','卷':'juan','角':'jiao','头':'tou','与':'yu',
+  '伸':'shen','栩':'xu','生':'sheng','弯':'wan','曲':'qu','致':'zhi','眼':'yan','睛':'jing','圆':'yuan','睁':'zheng',
+  '就':'jiu','毛':'mao','理':'li','清':'qing','可':'ke','辨':'bian','颈':'jing','部':'bu','肩':'jian','条':'tiao',
+  '蛇':'she','缠':'chan','之':'zhi','间':'jian','还':'hai','对':'dui','首':'shou','整':'zheng','繁':'fan',
+  '乱':'luan','层':'ceng','分':'fen','动':'dong','静':'jing','相':'xiang','宜':'yi','体':'ti','现':'xian',
+  '审':'shen','审':'shen','成':'cheng','熟':'shu','湖':'hu','湘':'xiang','宁':'ning','乡':'xiang','有':'you',
+  '趣':'qu','盛':'sheng','器':'qi','通':'tong','祥':'xiang','寓':'yu','意':'yi','被':'bei','掠':'lue',
+  '转':'zhuan','归':'gui','见':'jian','证':'zheng','苦':'ku','难':'nan','坚':'jian','韧':'ren','安':'an','然':'ran',
+  '陈':'chen','列':'lie','向':'xiang','每':'mei','者':'zhe','灿':'can','烂':'lan','朽':'xiu',
+  '号':'hao','标':'biao','级':'ji','青':'qing','铜':'tong','其':'qi','上':'shang','华':'hua',
+  '那':'na','些':'xie','经':'jing','过':'guo','岁':'sui','月':'yue','洗':'xi','礼':'li',
+  '依':'yi','然':'ran','散':'san','发':'fa','着':'zhe','永':'yong','恒':'heng','光':'guang','芒':'mang',
+};
+
+function getVisemeFromChar(char) {
+  const pinyin = charToPinyin[char];
+  if (pinyin && pinyinToViseme[pinyin]) {
+    return pinyinToViseme[pinyin];
+  }
+  // 根据字符简单推断
+  const code = char.charCodeAt(0);
+  const visemes = ['a', 'o', 'e', 'i', 'u', 'n'];
+  return visemes[code % visemes.length];
+}
+
+function startLipSync(text, duration) {
+  currentText = text;
+  speechCharIndex = 0;
+  const charDuration = duration / text.length;
+
+  if (visemeInterval) clearInterval(visemeInterval);
+
+  let charIdx = 0;
+  visemeInterval = setInterval(() => {
+    if (charIdx >= text.length || !isNarrating || isPaused) {
+      clearInterval(visemeInterval);
+      setViseme('rest');
+      return;
+    }
+    const char = text[charIdx];
+    if (/[\u4e00-\u9fa5]/.test(char)) {
+      const viseme = getVisemeFromChar(char);
+      setViseme(viseme);
+    } else if (char === '，' || char === '。' || char === '、' || char === '；' || char === '：') {
+      setViseme('rest');
+    } else if (char === ' ' || char === '—') {
+      setViseme('rest');
+    }
+    charIdx++;
+
+    // 随机触发点头和手势
+    if (Math.random() < 0.06 && isNarrating) {
+      triggerNod();
+    }
+    if (Math.random() < 0.04 && isNarrating) {
+      triggerGesture();
+    }
+  }, charDuration * 1000);
+}
+
+function triggerNod() {
+  if (!nodState.active) {
+    nodState.active = true;
+    nodState.progress = 0;
+  }
+}
+
+function triggerGesture() {
+  // 随机抬起一只手
+  if (Math.random() > 0.5) {
+    gestureState.targetRight = 0.3 + Math.random() * 0.3;
+    setTimeout(() => { gestureState.targetRight = 0; }, 1500);
+  } else {
+    gestureState.targetLeft = 0.2 + Math.random() * 0.2;
+    setTimeout(() => { gestureState.targetLeft = 0; }, 1500);
+  }
+}
+
+// ========== 语音合成 ==========
+function speak(text, expression, onEnd) {
+  const synth = window.speechSynthesis;
+
+  // 选择中文语音
+  const voices = synth.getVoices();
+  const zhVoice = voices.find(v => v.lang.includes('zh') && v.name.includes('Female'))
+    || voices.find(v => v.lang.includes('zh-CN'))
+    || voices.find(v => v.lang.includes('zh'))
+    || voices[0];
+
+  currentUtterance = new SpeechSynthesisUtterance(text);
+  currentUtterance.lang = 'zh-CN';
+  currentUtterance.voice = zhVoice;
+  currentUtterance.rate = 0.9;
+  currentUtterance.pitch = 1.15;
+  currentUtterance.volume = 1;
+
+  setExpression(expression);
+
+  currentUtterance.onstart = () => {
+    isNarrating = true;
+    updateStatus('讲解中');
+    startLipSync(text, text.length * 0.25);
+  };
+
+  currentUtterance.onend = () => {
+    setViseme('rest');
+    if (onEnd) onEnd();
+  };
+
+  currentUtterance.onpause = () => {
+    setViseme('rest');
+  };
+
+  currentUtterance.onresume = () => {
+    isNarrating = true;
+  };
+
+  synth.speak(currentUtterance);
+}
+
+// ========== 讲解流程控制 ==========
+function playExhibit(exhibitIndex) {
+  const exhibit = exhibits[exhibitIndex];
+  if (!exhibit) return;
+
+  currentExhibitIndex = exhibitIndex;
+  currentSegmentIndex = 0;
+
+  document.getElementById('exhibit-info').textContent = `当前展品：${exhibit.name} · ${exhibit.info}`;
+
+  playSegment(exhibit);
+}
+
+function playSegment(exhibit) {
+  if (currentSegmentIndex >= exhibit.segments.length) {
+    // 讲解完成
+    isNarrating = false;
+    updateStatus('讲解完成');
+    document.getElementById('btn-start').disabled = false;
+    document.getElementById('btn-pause').disabled = true;
+    document.getElementById('subtitle').innerHTML = '讲解结束，点击「开始讲解」重新开始，或点击「下一展品」继续';
+    setExpression('neutral');
+    return;
+  }
+
+  const seg = exhibit.segments[currentSegmentIndex];
+  document.getElementById('subtitle').innerHTML = seg.text;
+
+  speak(seg.text, seg.expression, () => {
+    currentSegmentIndex++;
+    // 段间停顿
+    setTimeout(() => {
+      if (isNarrating && !isPaused) {
+        playSegment(exhibit);
+      }
+    }, 600);
+  });
+}
+
+// ========== UI 控制 ==========
+window.startNarration = function() {
+  if (isNarrating) return;
+  isNarrating = true;
+  isPaused = false;
+  document.getElementById('btn-start').disabled = true;
+  document.getElementById('btn-pause').disabled = false;
+  playExhibit(currentExhibitIndex);
+};
+
+window.togglePause = function() {
+  const synth = window.speechSynthesis;
+  if (isPaused) {
+    synth.resume();
+    isPaused = false;
+    document.getElementById('btn-pause').textContent = '暂停';
+    updateStatus('讲解中');
+  } else {
+    synth.pause();
+    isPaused = true;
+    document.getElementById('btn-pause').textContent = '继续';
+    updateStatus('已暂停');
+  }
+};
+
+window.nextExhibit = function() {
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  if (visemeInterval) clearInterval(visemeInterval);
+  isNarrating = false;
+  isPaused = false;
+  currentSegmentIndex = 0;
+  currentExhibitIndex = (currentExhibitIndex + 1) % exhibits.length;
+  document.getElementById('btn-start').disabled = false;
+  document.getElementById('btn-pause').disabled = true;
+  document.getElementById('btn-pause').textContent = '暂停';
+  setViseme('rest');
+  setExpression('neutral');
+
+  const exhibit = exhibits[currentExhibitIndex];
+  document.getElementById('exhibit-info').textContent = `当前展品：${exhibit.name} · ${exhibit.info}`;
+  document.getElementById('subtitle').innerHTML = `已切换至「${exhibit.name}」，点击「开始讲解」继续`;
+  updateStatus('就绪');
+};
+
+function updateStatus(text) {
+  document.getElementById('status-text').textContent = text;
+  const dot = document.getElementById('status-dot');
+  if (text === '讲解中') {
+    dot.style.background = '#4caf50';
+  } else if (text === '已暂停') {
+    dot.style.background = '#ff9800';
+  } else {
+    dot.style.background = '#666';
+  }
+}
+
+// ========== 渲染循环 ==========
+function animate() {
+  animationId = requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  updateBlink(dt);
+  updateMouthAnimation(dt);
+  updateExpression(dt);
+  updateHeadMotion(dt);
+  updateGestures(dt);
+
+  // 头发轻微飘动
+  if (hairMeshes.length > 3) {
+    const sideHairLeft = hairMeshes[3];
+    const sideHairRight = hairMeshes[4];
+    if (sideHairLeft) sideHairLeft.rotation.z = 0.15 + Math.sin(clock.elapsedTime * 1.2) * 0.03;
+    if (sideHairRight) sideHairRight.rotation.z = -0.15 - Math.sin(clock.elapsedTime * 1.2 + 0.5) * 0.03;
+  }
+
+  // 呼吸动画（微妙的身体起伏）
+  if (bodyGroup) {
+    bodyGroup.position.y = -0.2 + Math.sin(clock.elapsedTime * 1.5) * 0.003;
+  }
+
+  renderer.render(scene, camera);
+}
+
+function onWindowResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+// ========== 初始化 ==========
+function init() {
+  initScene();
+  createCharacter();
+  animate();
+
+  // 确保语音列表加载
+  if (window.speechSynthesis) {
+    window.speechSynthesis.getVoices();
+    window.speechSynthesis.onvoiceschanged = () => {
+      window.speechSynthesis.getVoices();
+    };
+  }
+
+  // 隐藏加载画面
+  setTimeout(() => {
+    const loading = document.getElementById('loading');
+    loading.style.opacity = '0';
+    loading.style.transition = 'opacity 0.5s';
+    setTimeout(() => loading.style.display = 'none', 500);
+  }, 800);
+}
+
+init();
+</script>
+</body>
+</html>
